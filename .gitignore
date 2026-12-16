@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+examples/output/
+*_deripple.png
+*_deripple.jpg
+*_deripple.jpeg
+*_deripple.webp

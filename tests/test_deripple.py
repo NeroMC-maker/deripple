@@ -1,0 +1,90 @@
+import numpy as np
+import pytest
+
+from deripple import PeriodicParams, Settings, analyze, clean, remove_periodic
+from deripple.cli import main
+from deripple.imageio import load, save
+from deripple.periodic import periodic_smooth_decomposition
+from deripple.synthetic import add_artifacts, psnr, scene
+
+
+@pytest.fixture(scope="module")
+def images():
+    clean_img = scene(384, 512, seed=1)
+    return clean_img, add_artifacts(clean_img)
+
+
+def test_decomposition_adds_back_up():
+    u = np.random.default_rng(0).random((64, 80))
+    p, s = periodic_smooth_decomposition(u)
+    assert np.allclose(p + s, u)
+
+
+def test_removes_artifacts(images):
+    clean_img, dirty = images
+    before = psnr(dirty, clean_img)
+    after = psnr(remove_periodic(dirty), clean_img)
+    assert after > before + 6.0, (before, after)
+
+
+def test_strong_oblique_ripple_is_removed():
+    # Strong patterns leak into many bins; they must not be mistaken for lines.
+    clean_img = scene(640, 640, seed=7)
+    dirty = add_artifacts(clean_img, amount=3.0)
+    assert psnr(remove_periodic(dirty), clean_img) > psnr(dirty, clean_img) + 8.0
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("shape", [(201, 333), (384, 512), (513, 257)])
+def test_clean_images_untouched_across_sizes(seed, shape):
+    img = scene(*shape, seed=seed)
+    assert psnr(remove_periodic(img), img) > 45.0
+
+
+def test_leaves_clean_images_alone(images):
+    clean_img, _ = images
+    assert psnr(remove_periodic(clean_img), clean_img) > 45.0
+
+
+def test_finds_the_8px_grid(images):
+    _, dirty = images
+    periods = [p.period for p in analyze(dirty).peaks]
+    assert any(abs(p - 8.0) < 0.3 for p in periods), periods
+    assert any(abs(p - 6.3) < 0.3 for p in periods), periods
+
+
+def test_nothing_found_on_clean(images):
+    clean_img, _ = images
+    assert len(analyze(clean_img).peaks) == 0
+
+
+def test_color_reference_fixes_tint(images):
+    clean_img, _ = images
+    tinted = add_artifacts(clean_img, tint=True)
+    out = clean(tinted, Settings(reference=clean_img))
+    assert psnr(out, clean_img) > psnr(tinted, clean_img) + 6.0
+
+
+def test_grayscale_and_odd_sizes():
+    img = scene(201, 333, seed=3).mean(axis=-1)
+    dirty = add_artifacts(img[..., None])[..., 0]
+    out = remove_periodic(dirty, PeriodicParams())
+    assert out.shape == img.shape
+    assert psnr(out, img) > psnr(dirty, img)
+
+
+def test_cli_roundtrip(tmp_path, images):
+    _, dirty = images
+    src = tmp_path / "foto.png"
+
+    class Fake:
+        alpha = None
+        info = {}
+
+    save(src, dirty, Fake())
+    assert main(["clean", str(src)]) == 0
+    out = tmp_path / "foto_deripple.png"
+    assert out.exists()
+    assert load(out).rgb.shape == dirty.shape
+    assert main(["analyze", str(src), "--spectrum", str(tmp_path / "s.png")]) == 0
+    assert (tmp_path / "s.png").exists()

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deripple"
+version = "0.1.0"
+description = "Remove grids, ripples and moire left by AI image generation and repeated AI edits"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.23",
+    "opencv-python-headless>=4.7",
+    "pillow>=9.0",
+]
+keywords = ["image", "restoration", "fft", "moire", "artifacts", "diffusion"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+deripple = "deripple.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
