@@ -57,6 +57,46 @@ def flatten_texture(image: np.ndarray, amount: float, radius: int | None = None)
     return np.clip(out, 0.0, 1.0)
 
 
+def texture_level(image: np.ndarray) -> float:
+    """Typical amplitude of fine detail, measured on the picture itself.
+
+    Robust (median based), so the few real edges and strokes barely count and
+    the texture that covers the whole picture dominates. A clean flat
+    illustration gives almost 0, a mottled one gives a few levels of 255.
+    """
+    img = image.astype(np.float32)
+    luma = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2YCrCb)[..., 0]
+    detail = luma - cv2.GaussianBlur(luma, (0, 0), 4.0)
+    return float(np.median(np.abs(detail))) / 0.6745
+
+
+def demottle(
+    image: np.ndarray, amount: float, iterations: int = 3, space: float | None = None
+) -> np.ndarray:
+    """Remove the blotchy, web-like texture of repeated AI edits (see docs/DISENO.md).
+
+    A bilateral filter, repeated, whose colour tolerance is ``amount`` times
+    the texture level measured on this picture. Blotches are weak compared
+    with that tolerance and get averaged away over a wide area; outlines,
+    strokes and shading edges are much stronger and stay sharp. A clean
+    picture measures a level near zero and is left almost untouched.
+
+    ``amount`` ~ 3 (light) to 7 (strong). Strong values can turn very soft
+    gradients (glows, mist) into visible steps.
+    """
+    if amount <= 0:
+        return image
+    level = texture_level(image)
+    if level < 0.5 / 255.0:
+        return image
+    h, w = image.shape[:2]
+    sigma_space = space or 12.0 * max(1.0, min(h, w) / 1000.0)
+    out = image.astype(np.float32)
+    for _ in range(max(1, iterations)):
+        out = cv2.bilateralFilter(out, -1, float(amount * level), float(sigma_space))
+    return np.clip(out, 0.0, 1.0)
+
+
 def sharpen(image: np.ndarray, amount: float, radius: float = 1.0) -> np.ndarray:
     """Unsharp mask to win back some of the detail lost over many edits."""
     if amount <= 0:

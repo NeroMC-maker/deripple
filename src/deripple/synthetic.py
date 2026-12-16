@@ -63,3 +63,53 @@ def add_artifacts(img: np.ndarray, amount: float = 1.0, tint: bool = False) -> n
 def psnr(a: np.ndarray, b: np.ndarray) -> float:
     mse = float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
     return float("inf") if mse == 0 else 10.0 * np.log10(1.0 / mse)
+
+
+def illustration(h: int = 512, w: int = 512, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """A cel-shaded picture: flat colours, gradients, outlines and thin hatch strokes.
+
+    Returns (image, line_mask). ``line_mask`` marks the thin strokes and
+    outlines, used to check that cleaning keeps them.
+    """
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = np.stack([0.15 + 0.2 * y / h, 0.25 + 0.2 * y / h, 0.45 + 0.1 * x / w], axis=-1)
+    lines = np.zeros((h, w), np.uint8)
+    for _ in range(5):
+        cx, cy = int(rng.integers(w // 6, 5 * w // 6)), int(rng.integers(h // 6, 5 * h // 6))
+        ax, ay = int(rng.integers(w // 10, w // 4)), int(rng.integers(h // 10, h // 4))
+        base = rng.uniform(0.2, 0.9, 3)
+        ang = float(rng.uniform(0, 180))
+        fill = np.zeros((h, w), np.uint8)
+        cv2.ellipse(fill, (cx, cy), (ax, ay), ang, 0, 360, 255, -1)
+        m = fill > 0
+        shade = 0.85 + 0.3 * ((x - cx) / (2 * ax) + (y - cy) / (2 * ay))  # soft gradient
+        img[m] = (base[None, :] * np.clip(shade[m], 0.6, 1.2)[:, None]).astype(np.float32)
+        cv2.ellipse(lines, (cx, cy), (ax, ay), ang, 0, 360, 255, 1)
+        cv2.ellipse(img, (cx, cy), (ax, ay), ang, 0, 360, (0.05, 0.05, 0.08), 2, cv2.LINE_AA)
+    for _ in range(40):  # hatch strokes, like the red scratches in anime shading
+        x0, y0 = int(rng.integers(0, w - 20)), int(rng.integers(0, h - 20))
+        x1, y1 = x0 + int(rng.integers(3, 10)), y0 + int(rng.integers(8, 18))
+        cv2.line(img, (x0, y0), (x1, y1), (0.75, 0.15, 0.15), 1, cv2.LINE_AA)
+        cv2.line(lines, (x0, y0), (x1, y1), 255, 1)
+    return np.clip(img, 0, 1).astype(np.float32), lines > 0
+
+
+def add_mottle(img: np.ndarray, amount: float = 1.0, seed: int = 0) -> np.ndarray:
+    """The blotchy, web-like texture reported after repeated AI edits.
+
+    Band-limited noise over several sizes (about 2 to 20 px), mostly in
+    brightness with a little colour, the same strength everywhere.
+    """
+    h, w = img.shape[:2]
+    rng = np.random.default_rng(seed)
+    tex = np.zeros((h, w), np.float32)
+    for sigma, weight in ((1.2, 0.5), (2.5, 1.0), (5.0, 0.8)):
+        n = cv2.GaussianBlur(rng.standard_normal((h, w)).astype(np.float32), (0, 0), sigma)
+        tex += weight * n / n.std()
+    web = np.abs(tex) - np.abs(tex).mean()  # sharp-ridged, web-like look
+    tex = 0.6 * tex / tex.std() + 0.4 * web / web.std()
+    chroma = cv2.GaussianBlur(rng.standard_normal((h, w, 3)).astype(np.float32), (0, 0), 3.0)
+    chroma /= chroma.std()
+    out = img + amount * (0.02 * tex[..., None] + 0.006 * chroma)
+    return np.clip(out, 0, 1).astype(np.float32)

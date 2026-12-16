@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .filters import denoise, flatten_texture, match_color, sharpen
+from .filters import demottle, denoise, flatten_texture, match_color, sharpen
 from .periodic import PeriodicParams, remove_periodic
 
 
@@ -14,7 +14,8 @@ from .periodic import PeriodicParams, remove_periodic
 class Settings:
     periodic: PeriodicParams = field(default_factory=PeriodicParams)
     passes: int = 1  # run the periodic filter again to catch what is left
-    flatten: float = 0.0  # flatten non-repeating blotches (illustrations)
+    demottle: float = 0.0  # remove non-repeating blotchy texture (calibrated bilateral)
+    flatten: float = 0.0  # older guided-filter alternative to demottle
     denoise: float = 0.0
     sharpen: float = 0.0
     reference: np.ndarray | None = None
@@ -22,10 +23,10 @@ class Settings:
 
 
 PRESETS = {
-    "light": dict(threshold=2.5, strength=0.8, passes=1, flatten=0.0, denoise=0.0, sharpen=0.0),
-    "normal": dict(threshold=2.0, strength=1.0, passes=1, flatten=0.0, denoise=0.0, sharpen=0.0),
-    "anime": dict(threshold=2.0, strength=1.0, passes=1, flatten=6.0, denoise=0.0, sharpen=0.0),
-    "strong": dict(threshold=1.6, strength=1.3, passes=2, flatten=0.0, denoise=3.0, sharpen=0.2),
+    "light": dict(threshold=2.5, strength=0.8, passes=1, demottle=0.0, flatten=0.0, denoise=0.0, sharpen=0.0),
+    "normal": dict(threshold=2.0, strength=1.0, passes=1, demottle=0.0, flatten=0.0, denoise=0.0, sharpen=0.0),
+    "anime": dict(threshold=2.0, strength=1.0, passes=1, demottle=5.0, flatten=0.0, denoise=0.0, sharpen=0.0),
+    "strong": dict(threshold=1.6, strength=1.3, passes=2, demottle=0.0, flatten=0.0, denoise=3.0, sharpen=0.2),
 }
 
 
@@ -34,6 +35,7 @@ def clean(image: np.ndarray, settings: Settings | None = None) -> np.ndarray:
     out = image.astype(np.float32)
     for _ in range(max(1, s.passes)):
         out = remove_periodic(out, s.periodic)
+    out = demottle(out, s.demottle)
     out = flatten_texture(out, s.flatten)
     out = denoise(out, s.denoise)
     if s.reference is not None:

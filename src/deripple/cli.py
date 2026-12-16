@@ -29,7 +29,7 @@ def _inputs(paths: list[str]) -> list[Path]:
 
 def _settings(args: argparse.Namespace) -> Settings:
     preset = dict(PRESETS[args.preset])
-    for key in ("threshold", "strength", "passes", "flatten", "denoise", "sharpen"):
+    for key in ("threshold", "strength", "passes", "demottle", "flatten", "denoise", "sharpen"):
         if getattr(args, key) is not None:
             preset[key] = getattr(args, key)
     reference = None
@@ -44,6 +44,7 @@ def _settings(args: argparse.Namespace) -> Settings:
             max_period=args.max_period,
         ),
         passes=preset["passes"],
+        demottle=preset["demottle"],
         flatten=preset["flatten"],
         denoise=preset["denoise"],
         sharpen=preset["sharpen"],
@@ -129,9 +130,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--passes", type=int, help="veces que se repite el filtro periodico")
     c.add_argument("--max-period", type=float, default=40.0, help="periodo maximo en px")
     c.add_argument(
+        "--demottle",
+        type=float,
+        help="quita la textura moteada/granulosa que no se repite, 3 (suave) a 7 (fuerte)",
+    )
+    c.add_argument(
         "--flatten",
         type=float,
-        help="aplana manchas y remolinos que no se repiten, 0 a 10 (para dibujos y anime)",
+        help="alternativa anterior a --demottle (filtro guiado), 0 a 10",
     )
     c.add_argument("--denoise", type=float, help="reduccion de ruido, 0 a 10")
     c.add_argument("--sharpen", type=float, help="enfoque final, 0 a 1")

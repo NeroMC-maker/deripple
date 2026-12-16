@@ -88,6 +88,29 @@ def test_flatten_removes_blotches_keeps_lines_and_gradients():
     assert flatten_texture(dirty, 0) is dirty
 
 
+def test_demottle_cleans_texture_and_keeps_strokes():
+    import cv2
+
+    from deripple.filters import demottle
+    from deripple.synthetic import add_mottle, illustration
+
+    clean_img, lines = illustration(384, 384, seed=2)
+    dirty = add_mottle(clean_img, 1.5, seed=5)
+    out = demottle(dirty, 5.0)
+    assert psnr(out, clean_img) > psnr(dirty, clean_img) + 6.0
+    near = cv2.dilate(lines.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    err = lambda img: float(np.mean((img - clean_img)[near] ** 2))  # noqa: E731
+    assert err(out) < err(dirty)  # strokes come out cleaner, not erased
+
+
+def test_demottle_leaves_clean_illustration_alone():
+    from deripple.filters import demottle
+    from deripple.synthetic import illustration
+
+    clean_img, _ = illustration(256, 256, seed=4)
+    assert psnr(demottle(clean_img, 5.0), clean_img) > 45.0
+
+
 def test_grayscale_and_odd_sizes():
     img = scene(201, 333, seed=3).mean(axis=-1)
     dirty = add_artifacts(img[..., None])[..., 0]
