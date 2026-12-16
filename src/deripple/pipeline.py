@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .filters import demottle, denoise, deworm, flatten_texture, match_color, sharpen
+from .color import fix_color
+from .filters import demottle, denoise, deworm, flatten_texture, sharpen
 from .periodic import PeriodicParams, remove_periodic
 
 
@@ -21,6 +22,7 @@ class Settings:
     denoise: float = 0.0
     sharpen: float = 0.0
     reference: np.ndarray | None = None
+    color_mode: str = "auto"  # auto, scene or global, see color.fix_color
     color_strength: float = 1.0
 
 
@@ -43,6 +45,6 @@ def clean(image: np.ndarray, settings: Settings | None = None) -> np.ndarray:
     out = flatten_texture(out, s.flatten)
     out = denoise(out, s.denoise)
     if s.reference is not None:
-        out = match_color(out, s.reference, s.color_strength)
+        out = fix_color(out, s.reference, s.color_strength, s.color_mode)
     out = sharpen(out, s.sharpen)
     return out

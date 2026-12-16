@@ -176,3 +176,33 @@ def test_deworm_is_repeatable_and_handles_gray_and_flat():
     assert np.array_equal(deworm(img, 0.0), img)
     flat = np.full((64, 64, 3), 0.5, np.float32)
     assert np.allclose(deworm(flat, 1.0), flat, atol=1e-4)
+
+
+def test_scene_color_fixes_drift_but_keeps_intended_changes(images):
+    clean_img, _ = images
+    first = clean_img.copy()
+    first[:, :60] = (0.55, 0.5, 0.4)  # beige curtain
+    edited = np.clip(clean_img * np.array([1.06, 0.97, 0.97], np.float32), 0, 1)
+    edited[:, :60] = (0.7, 0.05, 0.08)  # the user asked for a red one
+    out = clean(edited, Settings(periodic=PeriodicParams(strength=0.0), reference=first, color_mode="scene"))
+    rest = (slice(None), slice(80, None))
+
+    def tint(img):  # red against green, the drift we added
+        return float((img[rest][..., 0] - img[rest][..., 1]).mean())
+
+    assert abs(tint(out) - tint(first)) < 0.4 * abs(tint(edited) - tint(first))
+    assert np.abs(out[:, 5:50] - edited[:, 5:50]).mean() < 0.02
+
+
+def test_slanted_rail_does_not_draw_stripes():
+    # A bright, almost horizontal rail looks like a 16 px grid in the spectrum.
+    rng = np.random.default_rng(0)
+    h, w = 600, 420
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = 0.5 + 0.1 * yy / h
+    for k in range(3):
+        d = yy - (150 + 16 * k + 0.03 * xx)
+        img += 0.4 * np.exp(-(d**2) / 4)
+    img = np.clip(img + rng.normal(0, 0.003, (h, w)), 0, 1).astype(np.float32)
+    out = remove_periodic(img, PeriodicParams())
+    assert np.abs(out[300:] - img[300:]).mean() < 0.001

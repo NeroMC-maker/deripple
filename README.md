@@ -72,7 +72,7 @@ deripple clean ilustracion.png --preset anime
 deripple clean foto.png --preset photo
 ```
 
-Si la imagen se fue poniendo verde o amarilla con las ediciones, pásale la primera versión como referencia de color:
+Si la imagen se fue poniendo verde, amarilla o rojiza con las ediciones, pásale la primera versión como referencia de color:
 
 ```bash
 deripple clean edicion_10.png --reference original.png
@@ -95,6 +95,7 @@ deripple clean edicion_10.png --reference original.png
 | `--sharpen` | enfoque final, 0 a 1 | 0 |
 | `--reference` | imagen original para corregir el color | — |
 | `--color-strength` | cuánto acercar el color a la referencia | 1.0 |
+| `--color-mode` | `scene` aprende la desviación de lo que no cambió entre versiones y respeta lo que sí pediste cambiar; `global` iguala toda la imagen; `auto` elige | `auto` |
 | `-o, --output` | archivo o carpeta de salida | junto al original |
 
 Se conservan la transparencia, el perfil de color ICC y los datos EXIF. Acepta PNG, JPG, WebP, BMP y TIFF.

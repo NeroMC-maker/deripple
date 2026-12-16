@@ -52,6 +52,7 @@ def _settings(args: argparse.Namespace) -> Settings:
         sharpen=preset["sharpen"],
         reference=reference,
         color_strength=args.color_strength,
+        color_mode=args.color_mode,
     )
 
 
@@ -156,6 +157,12 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--sharpen", type=float, help="enfoque final, 0 a 1")
     c.add_argument("--reference", help="imagen original para corregir el tono de color")
     c.add_argument("--color-strength", type=float, default=1.0)
+    c.add_argument(
+        "--color-mode",
+        choices=("auto", "scene", "global"),
+        default="auto",
+        help="scene: corrige solo lo que no cambio entre versiones; global: iguala toda la imagen",
+    )
     c.add_argument("--quality", type=int, default=95, help="calidad JPEG/WebP")
     c.set_defaults(func=cmd_clean)
 

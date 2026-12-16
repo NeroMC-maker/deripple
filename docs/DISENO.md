@@ -85,6 +85,16 @@ Parte de lo que queda es sombreado real, no gusanos. En el banco sintético (`sk
 
 **Descartado.** `--deridge` (versión 0.4.0) detectaba crestas con la matriz Hessiana y las rellenaba: dejaba las tenues y borraba el pliegue del párpado y pelos de la ceja. NL-means: quita los gusanos, pero deja la piel de plástico. Separar por dirección: el pelo y los gusanos dan valores parecidos.
 
+### Color: corregir la desviación sin deshacer los cambios (`--reference`)
+
+Igualar el color promedio de toda la imagen falla si una edición cambió cosas a propósito: en la cadena de prueba volvía naranjas unas cortinas rojas. El modo `scene` alinea la referencia con la imagen, marca lo que no cambió (diferencia de color ΔE < 16) y aprende de ahí cuánto se desvió cada color, en una tabla suave sobre el espacio Lab. Los colores sin ejemplos casi no se corrigen. Solo cambia el tono y la saturación, no la luz.
+
+En la foto de prueba, con la edición 1 como referencia, el eje verde-rojo (a de Lab) de la mejilla pasa de 23 a 18 (referencia: 16), y el de las cortinas queda casi igual (de 20 a 19). Límite: si un objeto cambiado tiene el mismo color que la piel, recibe la misma corrección.
+
+### Cuadrículas: comprobar que el patrón existe en la foto
+
+Un objeto recto casi horizontal (la varilla de una cortina) deja en el espectro un pico parecido al de una cuadrícula. Hasta la versión 0.5.0 el filtro lo "quitaba", y eso dibujaba rayas en el techo y la pared. Ahora cada patrón detectado se busca en la imagen por zonas de 64 px: si en la zona típica no aparece al menos la mitad, se descarta (`min_presence`).
+
 ## 6. Cómo seguir (abierto a colaboración)
 
 1. **Evitar escalones en degradados suaves.** Por ejemplo, detectar zonas de degradado suave y usar ahí menos fuerza, o un filtro bilateral "con pendiente" que conserve rampas.

@@ -54,7 +54,8 @@ class PeriodicParams:
     max_peak_size: int | None = None  # blobs larger than this are not peaks
     tile_threshold: float = 1.2  # confirmation needed in the tile spectrum
     axis_threshold: float = 1.3  # threshold on the axes, measured along the axis
-    axis_sigma: float = 2.0  # smoothing along the axis, in bins
+    axis_sigma: float = 2.0
+    min_presence: float = 0.5  # share of a pattern that must be seen in a typical tile  # smoothing along the axis, in bins
 
 
 @dataclass
@@ -248,12 +249,73 @@ def detect(
     return Detection(gain=gain, excess=excess, peaks=peaks)
 
 
+def _presence(pattern: np.ndarray, channel: np.ndarray, tile: int = 64) -> float:
+    """How much of ``pattern`` is really there in a typical tile of the picture.
+
+    About 1 for a grid that covers the picture. About 0 when the peak came
+    from one edge (a curtain rail): the "pattern" then does not exist in most
+    tiles, and subtracting it would draw stripes instead of removing them.
+    """
+    m, n = channel.shape
+    tile = min(tile, m, n)
+    win = np.outer(np.hanning(tile + 2)[1:-1], np.hanning(tile + 2)[1:-1])
+    step = max(tile // 2, int(np.sqrt(m * n / 400)))
+    shares = []
+    for y in range(0, m - tile + 1, step):
+        for x in range(0, n - tile + 1, step):
+            p, c = pattern[y : y + tile, x : x + tile], channel[y : y + tile, x : x + tile]
+            energy = float((win * p * p).sum())
+            if energy > 0:
+                c = c - (win * c).sum() / win.sum()
+                shares.append(float((win * p * c).sum()) / energy)
+    return float(np.median(shares)) if shares else 1.0
+
+
+def _drop_absent_patterns(
+    spectrum: np.ndarray, det: Detection, channel: np.ndarray, min_presence: float, limit: int = 40
+) -> Detection:
+    """Undo the attenuation of peaks whose pattern is not seen across the picture."""
+    m, n = spectrum.shape
+    gain = np.fft.ifftshift(det.gain)
+    removed = spectrum * (1.0 - gain)
+    count, labels = cv2.connectedComponents((det.gain < 1.0).astype(np.uint8), connectivity=8)
+    if count <= 1:
+        return det
+    labels = np.fft.ifftshift(labels)
+    ys, xs = np.nonzero(labels)
+    ids = labels[ys, xs]
+    strength = np.bincount(ids, np.abs(removed[ys, xs]) ** 2, minlength=count)
+    seen = np.zeros(count, dtype=bool)
+    for i in np.argsort(strength)[::-1][:limit]:
+        if i == 0 or seen[i] or strength[i] == 0:
+            continue
+        at = ids == i
+        y, x = ys[at], xs[at]
+        my, mx = -y % m, -x % n  # the mirrored half of the same real pattern
+        seen[np.unique(labels[my, mx])] = True
+        seen[i] = True
+        part = np.zeros_like(spectrum)
+        part[y, x] = removed[y, x]
+        part[my, mx] = removed[my, mx]
+        if _presence(np.real(np.fft.ifft2(part)), channel) < min_presence:
+            gain[y, x] = 1.0
+            gain[my, mx] = 1.0
+    shifted = np.fft.fftshift(gain)
+    peaks = [
+        p
+        for p in det.peaks
+        if shifted[int(round(p.fy * m)) + m // 2, int(round(p.fx * n)) + n // 2] < 1.0
+    ]
+    return Detection(gain=shifted, excess=det.excess, peaks=peaks)
+
+
 def remove_periodic_channel(
     channel: np.ndarray, params: PeriodicParams
 ) -> tuple[np.ndarray, Detection]:
     periodic, smooth = periodic_smooth_decomposition(channel)
     spectrum = np.fft.fft2(periodic)
     det = detect(spectrum, params, periodic)
+    det = _drop_absent_patterns(spectrum, det, periodic, params.min_presence)
     cleaned = np.real(np.fft.ifft2(spectrum * np.fft.ifftshift(det.gain)))
     return cleaned + smooth, det
 

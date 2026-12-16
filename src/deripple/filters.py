@@ -179,7 +179,7 @@ def deworm(image: np.ndarray, amount: float, grain: float = 1.0, seed: int = 0) 
             n = _band(rng.standard_normal(luma.shape).astype(np.float32), fine, coarse)
             level = _blur(np.abs(_band(relative, fine, coarse)) * skin, 10.0) / area / 0.8
             noise += n / n.std() * level
-        noise = 1.0 + grain * noise
+        noise = 1.0 + grain * noise * np.clip((1.0 - _blur(luma, 1.5)) / 0.15, 0.0, 1.0)  # none on blown-out light
         out = out * (noise[..., None] if img.ndim == 3 else noise)
     k = keep[..., None] if img.ndim == 3 else keep
     return np.clip(k * img + (1.0 - k) * out, 0.0, 1.0)
