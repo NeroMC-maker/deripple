@@ -70,6 +70,9 @@ deripple clean ilustracion.png --preset anime
 
 # fotos editadas varias veces (gusanitos en la piel)
 deripple clean foto.png --preset photo
+
+# lo mejor: si guardaste la primera versión, recupera su detalle real
+deripple clean edicion_6.png --preset photo --reference edicion_1.png --restore
 ```
 
 Si la imagen se fue poniendo verde, amarilla o rojiza con las ediciones, pásale la primera versión como referencia de color:
@@ -94,6 +97,8 @@ deripple clean edicion_10.png --reference original.png
 | `--denoise` | reducción de ruido, 0 a 10 | 0 |
 | `--sharpen` | enfoque final, 0 a 1 | 0 |
 | `--reference` | imagen original para corregir el color | — |
+| `--restore` | con `--reference`: recupera el detalle real de esa versión donde la escena no cambió | no |
+| `--keep` | zona `X,Y,ANCHO,ALTO` que `--restore` no debe tocar; se puede repetir | — |
 | `--color-strength` | cuánto acercar el color a la referencia | 1.0 |
 | `--color-mode` | `scene` aprende la desviación de lo que no cambió entre versiones y respeta lo que sí pediste cambiar; `global` iguala toda la imagen; `auto` elige | `auto` |
 | `-o, --output` | archivo o carpeta de salida | junto al original |
@@ -151,6 +156,7 @@ pip install -e .
 deripple analyze photo.png --spectrum spectrum.png   # see what is there
 deripple clean photo.png                              # writes photo_deripple.png
 deripple clean edit_10.png --reference original.png  # also fix colour drift
+deripple clean edit_10.png --preset photo --reference edit_1.png --restore  # best: bring back real detail
 ```
 
 It is meant for visual quality only: it does not target invisible provenance watermarks such as SynthID, and pull requests aimed at that will not be accepted. Contributions, especially real before/after examples, are very welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).

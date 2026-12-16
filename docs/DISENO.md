@@ -84,6 +84,37 @@ Es decir, el problema no es que haya más textura, sino que **el grano se ordena
 
 **Descartado.** `--deridge` (0.4.0) detectaba crestas con la matriz Hessiana y las rellenaba: dejaba las tenues y borraba el pliegue del párpado. NL-means deja la piel de plástico. Suavizar a lo largo de los bordes sin límite de fuerza emborronaba el planeta, el sable y el arete.
 
+### Qué hace cada edición, y por qué conviene guardar la primera versión (`--restore`)
+
+Se comparó cada edición con la siguiente por tamaño de detalle (espectro cruzado en bloques de 32 px, zona de la cara):
+
+| Tamaño del detalle | Ganancia de lo heredado | Parte que no estaba en la edición anterior |
+|---|---|---|
+| 12-32 px | 1,03 a 1,11 | 2-3 % |
+| 7-12 px | 0,99 a 1,07 | 4-7 % |
+| 4,5-7 px | 0,96 a 1,04 | 15-23 % |
+| 3-4,5 px | 0,91 a 1,03 | 24-35 % |
+
+Cada edición conserva casi todo el detalle que recibe, verdadero o falso, y le suma detalle propio. Por eso se acumula: tras 5 ediciones, en los lentes hay entre 1,7 y 1,9 veces más energía de 3 a 7 px que en la edición 1. La consecuencia práctica es un límite de fondo: **mirando solo la última imagen no se puede saber qué detalle es real**. Una versión temprana sí lo dice.
+
+`--restore` usa esa versión:
+
+1. Alinea las dos imágenes. Los desplazamientos pequeños se miden solo en bordes claros y se extienden con suavidad; medirlos en la piel lisa perseguía la textura falsa y doblaba la referencia en curvas nuevas.
+2. Marca dónde la escena es la misma: formas iguales (correlación local) o zona lisa, y color parecido. Excluye lo repintado y los trazos finos nuevos, como un arete o una pulsera.
+3. Ahí toma el detalle de la referencia y conserva la luz y el color de la edición (por encima de 8 px). En el resto queda el resultado de los otros filtros.
+
+Parecido del detalle fino con la edición 1 (1 = idéntico), en la foto de prueba:
+
+| Zona | Edición 6 | 0.7.0 | `--restore` |
+|---|---|---|---|
+| Lentes | 0,78 | 0,79 | 0,90 |
+| Cejas | 0,53 | 0,56 | 0,83 |
+| Frente | 0,18 | 0,21 | 0,97 |
+| Mejilla | 0,88 | 0,89 | 0,99 |
+| Labios | 0,87 | 0,88 | 1,00 |
+
+Límites: solo recupera lo que existe en la referencia (44 % de la foto de prueba); un cambio pedido a propósito que sea muy sutil puede deshacerse, y para eso está `--keep`; si el encuadre cambió mucho, no hace nada.
+
 ### Color: corregir la desviación sin deshacer los cambios (`--reference`)
 
 Igualar el color promedio de toda la imagen falla si una edición cambió cosas a propósito: en la cadena de prueba volvía naranjas unas cortinas rojas. El modo `scene` alinea la referencia con la imagen, marca lo que no cambió (diferencia de color ΔE < 16) y aprende de ahí cuánto se desvió cada color, en una tabla suave sobre el espacio Lab. Los colores sin ejemplos casi no se corrigen. Solo cambia el tono y la saturación, no la luz.

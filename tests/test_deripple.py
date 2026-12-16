@@ -253,3 +253,55 @@ def test_deworm_cleans_whiskers_next_to_a_frame_and_keeps_the_brow():
     # the frame itself stays put and dark
     ring = clean_img[..., 0] < 0.08
     assert np.abs(out[ring] - clean_img[ring]).mean() < 0.01
+
+
+def _edit_chain():
+    """A first version, and a later one with worms, a new ring and a repainted wall."""
+    import cv2
+
+    from deripple.synthetic import add_worms
+
+    rng = np.random.default_rng(4)
+    h, w = 420, 520
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    luma = 0.5 + 0.12 * np.sin(xx / 70) * np.cos(yy / 60)
+    for _ in range(60):  # moles and marks: the real detail to bring back
+        x, y = int(rng.integers(150, w - 20)), int(rng.integers(20, h - 20))
+        cv2.circle(luma, (x, y), int(rng.integers(1, 4)), float(rng.uniform(0.3, 0.42)), -1, cv2.LINE_AA)
+    cv2.rectangle(luma, (170, 120), (460, 300), 0.08, 8, cv2.LINE_AA)
+    luma = cv2.GaussianBlur(luma, (0, 0), 0.8)
+    first = np.stack([luma, luma * 0.72, luma * 0.58], axis=-1)
+    edited = add_worms(first, 1.2, seed=6)
+    cv2.circle(edited, (320, 210), 22, (0.95, 0.95, 0.97), 3, cv2.LINE_AA)
+    edited[:, :110] = (0.75, 0.05, 0.1)
+    ring = np.zeros((h, w), np.uint8)
+    cv2.circle(ring, (320, 210), 22, 1, 2)
+    return first.astype(np.float32), edited.astype(np.float32), ring > 0
+
+
+def test_restore_brings_back_real_detail_and_keeps_edits():
+    first, edited, ring = _edit_chain()
+    cfg = dict(periodic=PeriodicParams(strength=0.0), deworm=1.0, reference=first, color_mode="scene")
+    plain, restored = clean(edited, Settings(**cfg)), clean(edited, Settings(**cfg, restore=True))
+    skin = np.zeros(ring.shape, bool)
+    skin[20:-20, 150:-20] = True
+    skin[170:250, 280:360] = False  # around the ring
+
+    def error(img):
+        return np.abs(_band(img) - _band(first))[skin].mean()
+
+    assert error(restored) < 0.5 * error(plain)  # measured 0.43
+    assert np.abs(restored[ring] - edited[ring]).mean() < 0.05
+    assert np.abs(restored[10:-10, 10:90] - edited[10:-10, 10:90]).mean() < 0.03
+
+
+def test_restore_respects_keep_and_gives_up_on_other_pictures():
+    from deripple.restore import restore_detail
+
+    first, edited, _ = _edit_chain()
+    out, share = restore_detail(edited, edited, first, keep=[(400, 20, 80, 80)])
+    assert share > 0.3
+    assert np.array_equal(out[30:90, 410:470], edited[30:90, 410:470])
+    other = np.random.default_rng(0).random(first.shape).astype(np.float32)
+    out, share = restore_detail(edited, edited, other)
+    assert share == 0.0 and np.array_equal(out, edited)

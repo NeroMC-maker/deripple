@@ -27,11 +27,21 @@ def _inputs(paths: list[str]) -> list[Path]:
     return files
 
 
+def _box(text: str) -> tuple[int, int, int, int]:
+    try:
+        x, y, w, h = (int(v) for v in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("usa X,Y,ANCHO,ALTO en pixeles") from None
+    return x, y, w, h
+
+
 def _settings(args: argparse.Namespace) -> Settings:
     preset = dict(PRESETS[args.preset])
     for key in ("threshold", "strength", "passes", "demottle", "deworm", "flatten", "denoise", "sharpen"):
         if getattr(args, key) is not None:
             preset[key] = getattr(args, key)
+    if args.restore and not args.reference:
+        raise SystemExit("--restore necesita --reference con la primera version de la imagen")
     reference = None
     if args.reference:
         reference = load(args.reference).rgb
@@ -53,6 +63,8 @@ def _settings(args: argparse.Namespace) -> Settings:
         reference=reference,
         color_strength=args.color_strength,
         color_mode=args.color_mode,
+        restore=args.restore,
+        keep=args.keep,
     )
 
 
@@ -156,6 +168,18 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--denoise", type=float, help="reduccion de ruido, 0 a 10")
     c.add_argument("--sharpen", type=float, help="enfoque final, 0 a 1")
     c.add_argument("--reference", help="imagen original para corregir el tono de color")
+    c.add_argument(
+        "--restore",
+        action="store_true",
+        help="con --reference: recupera el detalle real de esa version donde la escena no cambio",
+    )
+    c.add_argument(
+        "--keep",
+        type=_box,
+        action="append",
+        metavar="X,Y,ANCHO,ALTO",
+        help="zona que --restore no debe tocar; se puede repetir",
+    )
     c.add_argument("--color-strength", type=float, default=1.0)
     c.add_argument(
         "--color-mode",

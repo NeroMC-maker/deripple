@@ -9,6 +9,7 @@ import numpy as np
 from .color import fix_color
 from .filters import demottle, denoise, deworm, flatten_texture, sharpen
 from .periodic import PeriodicParams, remove_periodic
+from .restore import restore_detail
 
 
 @dataclass
@@ -22,6 +23,8 @@ class Settings:
     denoise: float = 0.0
     sharpen: float = 0.0
     reference: np.ndarray | None = None
+    restore: bool = False  # take real detail from the reference where the scene is the same
+    keep: list[tuple[int, int, int, int]] | None = None  # boxes x, y, w, h that restore must not touch
     color_mode: str = "auto"  # auto, scene or global, see color.fix_color
     color_strength: float = 1.0
 
@@ -46,5 +49,8 @@ def clean(image: np.ndarray, settings: Settings | None = None) -> np.ndarray:
     out = denoise(out, s.denoise)
     if s.reference is not None:
         out = fix_color(out, s.reference, s.color_strength, s.color_mode)
+        if s.restore:
+            raw = fix_color(image.astype(np.float32), s.reference, s.color_strength, s.color_mode)
+            out, _ = restore_detail(out, raw, s.reference, s.keep)
     out = sharpen(out, s.sharpen)
     return out
