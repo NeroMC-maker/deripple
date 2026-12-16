@@ -106,6 +106,9 @@ def _blur(x: np.ndarray, sigma: float) -> np.ndarray:
 
 
 _DARK = 4.0 / 255.0  # keeps relative contrast sane in near-black areas
+# Relative contrast where "texture" ends and "real detail" begins (start, end).
+_FLOW_LIMIT = (0.05, 0.10)  # smoothing along edges
+_SKIN_LIMIT = (0.022, 0.05)  # open skin
 _GRAIN_BANDS = ((0.0, 0.7), (0.7, 1.2), (1.2, 2.0), (2.0, 3.4))
 
 
@@ -113,21 +116,61 @@ def _band(x: np.ndarray, fine: float, coarse: float) -> np.ndarray:
     return (_blur(x, fine) if fine > 0 else x) - _blur(x, coarse)
 
 
-def _detail_mask(luma: np.ndarray, amount: float) -> np.ndarray:
-    """1 where there is real detail (hair, eyes, edges), 0 on skin-like areas.
+def _ramp(x: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
-    Uses detail relative to local brightness: the worm texture on skin is
-    about 1-2.5 %, hair, brows and frames are above 5-10 %.
+
+def _hairy_mask(luma: np.ndarray) -> np.ndarray:
+    """1 on wide dark patches (brows, hair, beard), 0 on skin and thin frames.
+
+    Closing fills dark strips up to 17 px wide, so a glasses frame counts as
+    the skin around it, while a brow stays dark.
     """
-    d = _band(luma, 0.7, 3.4)
-    contrast = np.sqrt(_blur(d * d, 1.6)) / (_blur(luma, 6.0) + _DARK)
-    lo, hi = 0.035 * amount, 0.08 * amount
-    keep = np.clip((contrast - lo) / (hi - lo), 0.0, 1.0)
-    # Brows, beard, lashes: clearly darker than their surroundings, so a
-    # fainter contrast is enough to call them real detail.
-    darker = np.clip((0.75 - _blur(luma, 3.0) / (_blur(luma, 25.0) + _DARK)) / 0.2, 0.0, 1.0)
-    keep = np.maximum(keep, darker * np.clip((contrast - 0.02) / 0.03, 0.0, 1.0))
-    return keep * keep * (3.0 - 2.0 * keep)
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+    closed = cv2.morphologyEx(_blur(luma, 1.0), cv2.MORPH_CLOSE, disk)
+    return _blur(1.0 - _ramp(_blur(closed, 1.5) / (_blur(closed, 28.0) + _DARK), 0.7, 0.9), 1.5)
+
+
+def _edge_flow(log_luma: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Direction along the dominant nearby edge, how clear it is and how strong."""
+    g = _blur(log_luma, 1.0)
+    gx = cv2.Sobel(g, cv2.CV_32F, 1, 0) / 8.0
+    gy = cv2.Sobel(g, cv2.CV_32F, 0, 1) / 8.0
+    a, b, c = _blur(gx * gx, 4.0), _blur(gy * gy, 4.0), _blur(gx * gy, 4.0)
+    angle = 0.5 * np.arctan2(2.0 * c, a - b) + np.pi / 2.0
+    clear = np.sqrt((a - b) ** 2 + 4.0 * c * c) / (a + b + 1e-7)
+    return np.cos(angle).astype(np.float32), np.sin(angle).astype(np.float32), clear, np.sqrt(a + b)
+
+
+def _smooth_along(
+    img: np.ndarray, log_luma: np.ndarray, tx: np.ndarray, ty: np.ndarray, sigma: float = 4.0, tolerance: float = 0.3
+) -> np.ndarray:
+    """Average each pixel with those before and after it along the edge direction.
+
+    The edge keeps its profile; whatever crosses it or changes along it
+    (whiskers growing out of a frame, broken highlights) is averaged away.
+    """
+    h, w = log_luma.shape
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    guide = _blur(log_luma, 0.6)
+
+    def at(a: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return cv2.remap(a, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+
+    num, den = img.copy(), np.ones_like(log_luma)
+    for sign in (1.0, -1.0):
+        x, y, dx, dy = xx, yy, sign * tx, sign * ty
+        for k in range(1, int(2 * sigma) + 1):
+            x, y = x + dx, y + dy
+            nx, ny = at(tx, x, y), at(ty, x, y)
+            flip = np.where(nx * dx + ny * dy < 0, -1.0, 1.0).astype(np.float32)
+            dx, dy = nx * flip, ny * flip
+            weight = np.exp(-k * k / (2 * sigma**2) - ((at(guide, x, y) - guide) / tolerance) ** 2 / 2)
+            weight = weight.astype(np.float32)
+            num += (weight[..., None] if img.ndim == 3 else weight) * at(img, x, y)
+            den += weight
+    return num / (den[..., None] if img.ndim == 3 else den)
 
 
 def _joint_bilateral(img: np.ndarray, guide: np.ndarray, range_sigma: float, sigma: float) -> np.ndarray:
@@ -152,12 +195,19 @@ def _joint_bilateral(img: np.ndarray, guide: np.ndarray, range_sigma: float, sig
 
 
 def deworm(image: np.ndarray, amount: float, grain: float = 1.0, seed: int = 0) -> np.ndarray:
-    """Remove the worm-like lines that repeated AI edits draw on skin in photos.
+    """Remove the worm-like lines that repeated AI edits draw in photos.
 
-    Across an edit chain the texture hardly gets stronger: the same fine
-    grain gets organised into curvy lines. So the fine layer of skin-like
-    areas is taken out and replaced by random grain of the same local
-    strength and size, which has no lines. Real detail is left as is.
+    On open skin the texture hardly gets stronger with each edit: the same
+    fine grain gets organised into curvy lines. Next to strong edges (glasses
+    frames, outlines) it does grow, as little whiskers across the edge. So:
+
+    1. Near clear edges, smooth along the edge, which removes the whiskers
+       and keeps the edge. Brows and hair are left out of this.
+    2. On skin, swap the fine layer for random grain of the same local
+       strength and size, which has no lines.
+
+    What counts as skin is decided on what is left after taking edges out, so
+    skin is cleaned right up to the frame.
 
     amount: 1 is the normal setting, higher treats stronger texture as worms.
     grain: 1 matches the strength of the removed texture, 0 leaves skin smooth.
@@ -166,9 +216,27 @@ def deworm(image: np.ndarray, amount: float, grain: float = 1.0, seed: int = 0) 
         return image
     img = image.astype(np.float32)
     luma = _luma(img)
-    keep = _detail_mask(luma, amount)
-    guide = np.log(_blur(luma, 1.2) + _DARK)
-    out = _joint_bilateral(img, guide, 0.07 * amount, 3.0)
+    log_luma = np.log(luma + _DARK)
+    hairy = _hairy_mask(luma)
+
+    tx, ty, clear, edge = _edge_flow(log_luma)
+    w = _ramp(clear, 0.45, 0.75) * _ramp(edge, 0.02, 0.05) * (1.0 - hairy)
+    flowed = _smooth_along(img, log_luma, tx, ty)
+    # Whiskers are faint. A big change means real detail (metal, a planet).
+    change = np.abs(_blur(log_luma - np.log(_luma(flowed) + _DARK), 1.0))
+    w *= 1.0 - _ramp(_blur(change, 1.5), _FLOW_LIMIT[0] * amount, _FLOW_LIMIT[1] * amount)
+    img = img + (flowed - img) * (w[..., None] if img.ndim == 3 else w)
+
+    cleaned = _luma(img)
+    base = _joint_bilateral(img, np.log(_blur(cleaned, 0.9) + _DARK), 0.08 * amount, 3.0)
+    left = np.log(cleaned + _DARK) - np.log(_luma(base) + _DARK)
+    contrast = np.sqrt(_blur(left * left, 1.3))
+    keep = _ramp(contrast, _SKIN_LIMIT[0] * amount, _SKIN_LIMIT[1] * amount)
+    # In brows and hair a fainter contrast is enough to call it real detail,
+    # but edits also over-sharpen them, so a little is taken off.
+    keep = np.maximum(keep, hairy * _ramp(contrast, 0.02, 0.04))
+
+    out = base
     if grain > 0:
         rng = np.random.default_rng(seed)
         skin = (keep < 0.05).astype(np.float32)
@@ -177,11 +245,13 @@ def deworm(image: np.ndarray, amount: float, grain: float = 1.0, seed: int = 0) 
         noise = np.zeros_like(luma)
         for fine, coarse in _GRAIN_BANDS:
             n = _band(rng.standard_normal(luma.shape).astype(np.float32), fine, coarse)
-            level = _blur(np.abs(_band(relative, fine, coarse)) * skin, 10.0) / area / 0.8
-            noise += n / n.std() * level
-        noise = 1.0 + grain * noise * np.clip((1.0 - _blur(luma, 1.5)) / 0.15, 0.0, 1.0)  # none on blown-out light
-        out = out * (noise[..., None] if img.ndim == 3 else noise)
-    k = keep[..., None] if img.ndim == 3 else keep
+            texture = np.minimum(np.abs(_band(relative, fine, coarse)), 0.015)  # edges are not texture
+            noise += n / n.std() * _blur(texture * skin, 10.0) / area / 0.8
+        noise *= np.clip((1.0 - _blur(luma, 1.5)) / 0.15, 0.0, 1.0)  # none on blown-out light
+        noise = 1.0 + grain * noise * (1.0 - _ramp(edge, 0.05, 0.12))  # nor on the edges themselves
+        out = base * (noise[..., None] if img.ndim == 3 else noise)
+    k = keep * (1.0 - 0.25 * hairy)
+    k = k[..., None] if img.ndim == 3 else k
     return np.clip(k * img + (1.0 - k) * out, 0.0, 1.0)
 
 

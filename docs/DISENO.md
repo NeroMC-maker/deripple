@@ -63,27 +63,26 @@ Se analizó una cadena real: una foto de una persona y 6 ediciones seguidas en C
 
 Es decir, el problema no es que haya más textura, sino que **el grano se ordena en líneas**. Bajar la intensidad no basta, y buscar líneas una a una deja las tenues.
 
+**Junto a los bordes sí crece.** Lo anterior vale para piel abierta. A 2-4 px del marco de las gafas la textura aumenta en cada edición: 1,97 → 2,41 → 2,76 → 3,17 → 3,45 → 3,60 (variación a lo largo del borde, en % de brillo). Son pelitos que salen del marco hacia la piel. Hasta la versión 0.6.0 el filtro protegía unos 8 px a cada lado de todo borde fuerte, así que ahí no limpiaba nada.
+
 **Algoritmo**
 
-1. **Separar piel y detalle real por contraste relativo** (detalle / brillo local). En la foto de prueba la textura de la piel está en 1-2,5 %, y el pelo, la ceja y el marco de las gafas en 10-30 %. En zonas más oscuras que su entorno (cejas, barba) el umbral baja.
-2. **Quitar la capa fina** donde no hay detalle real, con un filtro bilateral guiado por una versión suavizada de la imagen, para no mezclar colores a través de los bordes.
-3. **Devolver grano** al azar con la misma fuerza local y los mismos tamaños (4 bandas). El grano al azar no forma líneas. Sin este paso la piel queda de plástico.
+1. **Bordes.** Cerca de un borde claro, cada píxel se promedia con los que siguen la dirección del borde (tensor de estructura, trazo curvo de ±8 px). El borde conserva su perfil y lo que lo cruza desaparece. Solo se aceptan cambios débiles (hasta un 5-10 % de brillo): un cambio mayor indica detalle real, como metal o el planeta del fondo.
+2. **Cejas y pelo aparte.** Su contraste es parecido al de los gusanos, así que no se separan por fuerza sino por ancho: un cierre morfológico de 17 px rellena las tiras oscuras delgadas (el marco), pero no las manchas anchas (la ceja).
+3. **Piel.** Se quita la capa fina con un filtro bilateral guiado. Qué es detalle real se decide sobre lo que queda *después* de descontar los bordes, y por eso se limpia hasta tocar el marco.
+4. **Grano.** Se devuelve grano al azar con fuerza y tamaños parecidos a los de la zona (4 bandas). Sin este paso la piel queda de plástico.
 
-**Resultado en la foto** (parte del dibujo de la edición 6 que queda en la piel; la edición 1 sirve de referencia de lo que es parecido natural):
+**Resultado junto al marco** (misma medida, menos es mejor):
 
-| Zona | Edición 1 | `--deridge` (0.4.0) | `--deworm 1` |
-|---|---|---|---|
-| Frente | 0,25 | 0,67 | 0,42 |
-| Cejas y entrecejo | 0,32 | 0,65 | 0,51 |
-| Dentro de los lentes | 0,31 | 0,70 | 0,63 |
-| Mejillas | 0,33 | 0,79 | 0,46 |
-| Brazo | 0,26 | 0,87 | 0,34 |
+| Distancia al marco | Edición 1 | Edición 6 | 0.6.0 | 0.7.0 |
+|---|---|---|---|---|
+| 2-4 px | 1,97 | 3,60 | 3,63 | 2,93 |
+| 4-6 px | 1,69 | 2,81 | 2,80 | 2,15 |
+| 6-9 px | 1,54 | 2,31 | 2,23 | 1,65 |
 
-Parte de lo que queda es sombreado real, no gusanos. En el banco sintético (`skin_and_hair` + `add_worms`) queda un 37 % del dibujo.
+**Límites.** El grano es sintético: no recupera los poros originales, y pueden perderse pecas tenues, líneas finas de los labios y arrugas suaves de los dedos. Las cejas conservan los pelos que dibujó la IA, algo suavizados. Todo se ajustó con una sola foto.
 
-**Límites.** El grano es sintético: no recupera los poros originales, y puede borrar pecas o lunares muy tenues. Los pelos que la IA dibujó en el borde de las cejas se conservan, porque tienen contraste de pelo real. Tarda unos 7 s en 1,6 MP.
-
-**Descartado.** `--deridge` (versión 0.4.0) detectaba crestas con la matriz Hessiana y las rellenaba: dejaba las tenues y borraba el pliegue del párpado y pelos de la ceja. NL-means: quita los gusanos, pero deja la piel de plástico. Separar por dirección: el pelo y los gusanos dan valores parecidos.
+**Descartado.** `--deridge` (0.4.0) detectaba crestas con la matriz Hessiana y las rellenaba: dejaba las tenues y borraba el pliegue del párpado. NL-means deja la piel de plástico. Suavizar a lo largo de los bordes sin límite de fuerza emborronaba el planeta, el sable y el arete.
 
 ### Color: corregir la desviación sin deshacer los cambios (`--reference`)
 

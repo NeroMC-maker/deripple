@@ -206,3 +206,50 @@ def test_slanted_rail_does_not_draw_stripes():
     img = np.clip(img + rng.normal(0, 0.003, (h, w)), 0, 1).astype(np.float32)
     out = remove_periodic(img, PeriodicParams())
     assert np.abs(out[300:] - img[300:]).mean() < 0.001
+
+
+def _frame_scene():
+    """Skin with a thin dark frame, plus a wide hairy brow. Returns image and both masks."""
+    import cv2
+
+    rng = np.random.default_rng(1)
+    h, w = 260, 320
+    luma = np.full((h, w), 0.5, np.float32)
+    cv2.ellipse(luma, (160, 170), (110, 60), 0, 0, 360, 0.04, 9, cv2.LINE_AA)
+    brow = np.zeros((h, w), np.uint8)
+    cv2.ellipse(brow, (160, 50), (110, 24), 0, 0, 360, 1, -1)
+    luma = np.where(brow > 0, 0.16, luma).astype(np.float32)
+    for x in range(60, 262, 5):
+        if brow[50, x]:
+            cv2.line(luma, (x, 62), (x + 10 + int(rng.integers(6)), 38), 0.24, 1, cv2.LINE_AA)
+    luma = cv2.GaussianBlur(luma, (0, 0), 0.8)
+    return np.stack([luma, luma * 0.7, luma * 0.55], axis=-1), brow > 0
+
+
+def test_deworm_cleans_whiskers_next_to_a_frame_and_keeps_the_brow():
+    import cv2
+
+    from deripple.filters import deworm
+
+    clean_img, brow = _frame_scene()
+    whiskers = np.zeros(clean_img.shape[:2], np.float32)
+    for t in np.arange(0.2, np.pi - 0.2, 0.09):  # grow out of the lower frame, across it
+        c, s = np.cos(t), np.sin(t)
+        a, b = (160 + 116 * c, 170 + 66 * s), (160 + 127 * c, 170 + 77 * s)
+        cv2.line(whiskers, tuple(int(v) for v in a), tuple(int(v) for v in b), 1.0, 1, cv2.LINE_AA)
+    whiskers = cv2.GaussianBlur(whiskers, (0, 0), 0.8)
+    dirty = clean_img * (1 + 0.12 * whiskers[..., None])
+    out = deworm(dirty, 1.0, grain=0.0)
+
+    def left(img):
+        d = (_band(img) - _band(clean_img)) * (whiskers > 0.1)
+        ref = (_band(dirty) - _band(clean_img)) * (whiskers > 0.1)
+        return float((d * ref).sum() / (ref**2).sum())
+
+    assert left(out) < 0.4
+    inside = cv2.erode(brow.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    assert np.corrcoef(_band(out)[inside], _band(clean_img)[inside])[0, 1] > 0.95
+    assert _band(out)[inside].std() > 0.65 * _band(clean_img)[inside].std()
+    # the frame itself stays put and dark
+    ring = clean_img[..., 0] < 0.08
+    assert np.abs(out[ring] - clean_img[ring]).mean() < 0.01
