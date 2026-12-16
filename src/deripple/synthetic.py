@@ -113,3 +113,53 @@ def add_mottle(img: np.ndarray, amount: float = 1.0, seed: int = 0) -> np.ndarra
     chroma /= chroma.std()
     out = img + amount * (0.02 * tex[..., None] + 0.006 * chroma)
     return np.clip(out, 0, 1).astype(np.float32)
+
+
+def skin_and_hair(h: int = 384, w: int = 384, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Photo-like test scene: shaded, softly blotchy skin on the left, fine hair strands on the right.
+
+    Returns (image, hair_mask).
+    """
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    shade = 0.55 + 0.15 * np.sin(xx / w * 2.0) * np.cos(yy / h * 1.5)
+    img = np.stack([shade * 1.0, shade * 0.72, shade * 0.58], axis=-1).astype(np.float32)
+    blotch = cv2.GaussianBlur(rng.standard_normal((h, w)).astype(np.float32), (0, 0), 4.0)
+    blotch /= blotch.std()
+    img = img + 0.03 * blotch[..., None] * np.array([1.0, 0.8, 0.7], np.float32)
+    hair = np.zeros((h, w), np.float32)
+    for _ in range(180):
+        x = rng.uniform(w * 0.6, w)
+        y = rng.uniform(0, h)
+        ang = rng.uniform(1.2, 1.9)
+        pts = []
+        for _ in range(40):
+            pts.append((x, y))
+            ang += rng.normal(0, 0.08)
+            x += 2.0 * np.cos(ang)
+            y += 2.0 * np.sin(ang)
+        cv2.polylines(hair, [np.array(pts, np.int32)], False, 1.0, 1, cv2.LINE_AA)
+    hair_mask = np.zeros((h, w), bool)
+    hair_mask[:, int(w * 0.62):] = True
+    img = img * (1.0 - 0.25 * hair[..., None] * hair_mask[..., None])
+    return np.clip(img, 0, 1), hair_mask
+
+
+def add_worms(img: np.ndarray, amount: float = 1.0, seed: int = 1) -> np.ndarray:
+    """Thin, faint worm-like ridges like those left by repeated AI edits on skin."""
+    rng = np.random.default_rng(seed)
+    h, w = img.shape[:2]
+    worms = np.zeros((h, w), np.float32)
+    for _ in range(int(h * w / 600)):
+        x, y = rng.uniform(0, w), rng.uniform(0, h)
+        ang = rng.uniform(0, 2 * np.pi)
+        pts = []
+        for _ in range(rng.integers(5, 12)):
+            pts.append((x, y))
+            ang += rng.normal(0, 0.5)
+            x += 2.5 * np.cos(ang)
+            y += 2.5 * np.sin(ang)
+        cv2.polylines(worms, [np.array(pts, np.int32)], False, float(rng.choice([-1.0, 1.0])), 2, cv2.LINE_AA)
+    worms = cv2.GaussianBlur(worms, (0, 0), 1.2)
+    worms /= np.abs(worms).max() + 1e-6
+    return np.clip(img + amount * 0.03 * worms[..., None], 0, 1)

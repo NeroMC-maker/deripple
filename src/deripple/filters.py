@@ -97,6 +97,79 @@ def demottle(
     return np.clip(out, 0.0, 1.0)
 
 
+def _luma(img: np.ndarray) -> np.ndarray:
+    return img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_RGB2YCrCb)[..., 0]
+
+
+def _blur(x: np.ndarray, sigma: float) -> np.ndarray:
+    return cv2.GaussianBlur(x, (0, 0), sigma)
+
+
+def _ridge_mask(luma: np.ndarray, k: float, protect: np.ndarray) -> np.ndarray:
+    """Thin ridges and blobs (Hessian) clearly above the picture's typical level."""
+    smooth = _blur(luma, 1.0)
+    grad = np.hypot(cv2.Sobel(smooth, cv2.CV_32F, 1, 0), cv2.Sobel(smooth, cv2.CV_32F, 0, 1))
+    edges = grad > 8.0 * max(float(np.median(grad)), 1e-6)
+    edges = cv2.dilate(edges.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    mask = np.zeros(luma.shape, bool)
+    for s in (0.8, 1.4):
+        ys = _blur(luma, s)
+        dxx = cv2.Sobel(ys, cv2.CV_32F, 2, 0, ksize=3)
+        dyy = cv2.Sobel(ys, cv2.CV_32F, 0, 2, ksize=3)
+        dxy = cv2.Sobel(ys, cv2.CV_32F, 1, 1, ksize=3)
+        tr = dxx + dyy
+        disc = np.sqrt((dxx - dyy) ** 2 + 4.0 * dxy * dxy)
+        r = np.maximum(np.abs(tr + disc), np.abs(tr - disc)) * 0.5 * s * s
+        # typical level measured where the filter may act, not in hair/fabric
+        ref = r[~protect] if (~protect).sum() > 1000 else r
+        mask |= r > k * float(np.median(ref)) / 0.6745
+    return mask & ~edges & ~protect
+
+
+def _busy_mask(luma: np.ndarray, ratio: float) -> np.ndarray:
+    """Areas with real fine detail (hair, fabric, stars).
+
+    The edit texture lives at 2-8 px, real fine detail at 1-2 px: where the
+    fine band carries a large share of the energy, the area is left alone.
+    """
+    fine = _blur(luma, 0.8) - _blur(luma, 2.5)
+    mid = _blur(luma, 2.5) - _blur(luma, 8.0)
+    e_fine = np.sqrt(_blur(fine * fine, 6.0))
+    e_mid = np.sqrt(_blur(mid * mid, 6.0))
+    busy = e_mid < ratio * (e_fine + 1e-6)
+    return cv2.dilate(busy.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+
+
+def _fill(img: np.ndarray, mask: np.ndarray, sigma: float = 1.5) -> np.ndarray:
+    keep = (~mask).astype(np.float32)
+    den = _blur(keep, sigma) + 1e-6
+    if img.ndim == 3:
+        est = _blur(img * keep[..., None], sigma) / den[..., None]
+        return np.where(mask[..., None], est, img)
+    return np.where(mask, _blur(img * keep, sigma) / den, img)
+
+
+def deridge(image: np.ndarray, amount: float, iterations: int = 2, busy_ratio: float = 1.6) -> np.ndarray:
+    """Remove the thin worm-like ridges that repeated AI edits leave on skin.
+
+    Finds thin ridges and small blobs (Hessian response well above the
+    picture's own median), skips strong edges and areas with real fine
+    detail (hair, fabric), and refills those pixels from their neighbours.
+    amount: 1 (gentle) to 4 (strong); 2 is a good start for photos.
+    """
+    if amount <= 0:
+        return image
+    img = image.astype(np.float32)
+    if texture_level(img) < 0.5 / 255.0:
+        return image
+    k = 5.0 / amount
+    protect = _busy_mask(_luma(img), busy_ratio)
+    out = img
+    for _ in range(max(1, iterations)):
+        out = _fill(out, _ridge_mask(_luma(out), k, protect))
+    return np.clip(out, 0.0, 1.0)
+
+
 def sharpen(image: np.ndarray, amount: float, radius: float = 1.0) -> np.ndarray:
     """Unsharp mask to win back some of the detail lost over many edits."""
     if amount <= 0:

@@ -47,15 +47,31 @@ En una imagen real de anime con textura en piel y armadura, `--demottle 5` limpi
 - **Bandas por escala + coherencia del tensor de estructura.** La idea era separar textura (sin dirección) de líneas (con dirección). No discriminó bien: las crestas de la textura tipo telaraña tienen una coherencia parecida a la de los trazos reales (percentil 90 de 0,6 a 0,8 frente a 0,7 a 0,8 en líneas). Limpia poco las zonas lisas. La diferencia útil resultó ser la **amplitud**, no la dirección.
 - **Híbrido** (filtro guiado lejos de los bordes, bandas cerca). Mejor que cada uno por separado, pero claramente peor que el bilateral calibrado.
 
-## 5. Cómo seguir (abierto a colaboración)
+## 5. Fotos: las crestas tipo gusano (`--deridge`)
+
+Una cadena real de 6 ediciones de una foto de una persona en ChatGPT mostró algo distinto a lo de las ilustraciones: sobre la piel aparecen **crestas finas y curvas, como gusanitos**, que se multiplican con cada edición. La energía de esa textura en la frente sube en todas las versiones (1,88 → 1,91 → 2,02 → 2,21 → 2,27 → 2,43, banda de 1,5 a 5 px). La foto original, antes de pasar por la IA, no la tiene.
+
+`--demottle` no sirve aquí: en una foto, la tolerancia de color que borra los gusanos también aplana la piel en parches lisos. Por eso hay un filtro aparte:
+
+1. **Detectar crestas y puntos finos** con la matriz Hessiana a dos escalas (0,8 y 1,4 px), quedándose con lo que está claramente por encima del nivel típico de la imagen.
+2. **No tocar bordes fuertes** (gafas, contornos) ni **zonas con detalle fino real** (pelo, tela, estrellas). Estas se reconocen porque su energía de detalle a 1-2 px pesa mucho frente a la de 2-8 px. En la foto de prueba, la piel da una proporción de 2,1 a 2,6 y el pelo de 1,2 a 1,3.
+3. **Rellenar** los píxeles marcados con el promedio de sus vecinos no marcados. Se hace 2 veces.
+
+Resultado: los gusanos más marcados desaparecen de la frente, la nariz, las mejillas y los brazos. Pelo, pestañas, el arete, las gafas y las estrellas del fondo quedan iguales. Tarda menos de 1 s en 1,6 MP. Es una mejora parcial: los gusanos más tenues siguen ahí. En el banco sintético (`synthetic.skin_and_hair` + `add_worms`) quita alrededor del 25 % del error de los gusanos en la piel, sin tocar el pelo; a la vista la mejora es mayor porque quita justamente los más visibles.
+
+Descartado para fotos: separar por dirección (coherencia del tensor de estructura); el pelo y los gusanos dan valores parecidos. Y el filtro NL-means: borra los gusanos, pero deja la piel de plástico.
+
+Siguiente paso natural: con cadenas como esta (versión 1 → versión N) se puede entrenar una red pequeña que aprenda a quitar exactamente esta degradación.
+
+## 6. Cómo seguir (abierto a colaboración)
 
 1. **Evitar escalones en degradados suaves.** Por ejemplo, detectar zonas de degradado suave y usar ahí menos fuerza, o un filtro bilateral "con pendiente" que conserve rampas.
 2. **Nivel por zonas.** Medir el nivel de textura por regiones, para imágenes donde la textura solo aparece en partes.
-3. **Fotos.** En fotografías, la textura real (piel, tela, pasto) tiene una amplitud parecida a la de la mancha y se pierde. Hace falta otro criterio, probablemente aprendido.
+3. **Fotos.** `--deridge` quita los gusanos más marcados; faltan los tenues y la mancha de fondo. Probablemente haga falta un modelo aprendido.
 4. **Red pequeña entrenada con cadenas de edición.** Pares (versión 1, versión N) de la misma imagen. El objetivo es volver a la calidad de la primera generación, que también es una imagen de IA con sus marcas: el modelo aprende a quitar la degradación acumulada, no la procedencia.
 5. **Velocidad.** 3 pasadas de bilateral tardan ~6 s en 1,6 MP en CPU; en 4K, más de 20 s.
 6. **Imágenes reales de prueba.** Ver CONTRIBUTING.md: cadenas de edición con la versión 1 guardada son lo más valioso.
 
-## 6. Límites éticos
+## 7. Límites éticos
 
 El objetivo es calidad visual. No se diseñan ni se aceptan técnicas cuyo fin sea estimar o restar marcas de agua de procedencia (por ejemplo, promediar muchas imágenes para aislar un patrón de marca), ni hacer pasar imágenes de IA por reales.

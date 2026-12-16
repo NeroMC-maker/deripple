@@ -29,7 +29,7 @@ def _inputs(paths: list[str]) -> list[Path]:
 
 def _settings(args: argparse.Namespace) -> Settings:
     preset = dict(PRESETS[args.preset])
-    for key in ("threshold", "strength", "passes", "demottle", "flatten", "denoise", "sharpen"):
+    for key in ("threshold", "strength", "passes", "demottle", "deridge", "flatten", "denoise", "sharpen"):
         if getattr(args, key) is not None:
             preset[key] = getattr(args, key)
     reference = None
@@ -45,6 +45,7 @@ def _settings(args: argparse.Namespace) -> Settings:
         ),
         passes=preset["passes"],
         demottle=preset["demottle"],
+        deridge=preset["deridge"],
         flatten=preset["flatten"],
         denoise=preset["denoise"],
         sharpen=preset["sharpen"],
@@ -133,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--demottle",
         type=float,
         help="quita la textura moteada/granulosa que no se repite, 3 (suave) a 7 (fuerte)",
+    )
+    c.add_argument(
+        "--deridge",
+        type=float,
+        help="quita las crestas finas tipo gusano en piel (fotos), 1 (suave) a 4 (fuerte)",
     )
     c.add_argument(
         "--flatten",
