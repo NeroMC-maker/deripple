@@ -23,6 +23,40 @@ def denoise(image: np.ndarray, amount: float) -> np.ndarray:
     return np.clip(image + delta, 0.0, 1.0)
 
 
+def _guided_self(channel: np.ndarray, radius: int, eps: float) -> np.ndarray:
+    """Guided filter (He et al., 2010) with the channel as its own guide."""
+    k = (2 * radius + 1, 2 * radius + 1)
+    mean_i = cv2.boxFilter(channel, -1, k)
+    var_i = cv2.boxFilter(channel * channel, -1, k) - mean_i * mean_i
+    a = var_i / (var_i + eps)
+    b = mean_i - a * mean_i
+    return cv2.boxFilter(a, -1, k) * channel + cv2.boxFilter(b, -1, k)
+
+
+def flatten_texture(image: np.ndarray, amount: float, radius: int | None = None) -> np.ndarray:
+    """Flatten the soft blotches and swirls that AI leaves on flat colours.
+
+    Re-generated or upscaled illustrations often get a faint, irregular
+    mottling where the artist drew a flat colour or a clean gradient. It does
+    not repeat, so the periodic filter cannot see it. An edge-preserving
+    guided filter removes variations weaker than ``amount`` (in 1/100 of the
+    full range) while lines, strong shading edges and straight gradients stay.
+
+    Best for illustration and anime. On photos it also removes real fine
+    texture (skin pores, fabric, grass), so it is off by default.
+    """
+    if amount <= 0:
+        return image
+    h, w = image.shape[:2]
+    r = radius or max(4, int(round(min(h, w) / 60)))
+    eps = (amount / 100.0) ** 2
+    img = image.astype(np.float32)
+    if img.ndim == 2:
+        return np.clip(_guided_self(img, r, eps), 0.0, 1.0)
+    out = np.stack([_guided_self(img[..., c], r, eps) for c in range(img.shape[2])], axis=-1)
+    return np.clip(out, 0.0, 1.0)
+
+
 def sharpen(image: np.ndarray, amount: float, radius: float = 1.0) -> np.ndarray:
     """Unsharp mask to win back some of the detail lost over many edits."""
     if amount <= 0:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deripple"
-version = "0.1.0"
+version = "0.2.0"
 description = "Remove grids, ripples and moire left by AI image generation and repeated AI edits"
 readme = "README.md"
 license = { text = "MIT" }

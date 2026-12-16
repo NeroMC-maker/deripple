@@ -65,6 +65,29 @@ def test_color_reference_fixes_tint(images):
     assert psnr(out, clean_img) > psnr(tinted, clean_img) + 6.0
 
 
+def test_flatten_removes_blotches_keeps_lines_and_gradients():
+    import cv2
+
+    from deripple.filters import flatten_texture
+
+    rng = np.random.default_rng(0)
+    h, w = 240, 320
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    flat = 0.3 + 0.3 * x / w  # clean gradient, like cel shading
+    flat[:, 160:] += 0.3  # a hard shading edge
+    flat[100:104, :] = 0.05  # a thin dark outline
+    blotch = cv2.GaussianBlur(rng.standard_normal((h, w)).astype(np.float32), (0, 0), 6)
+    blotch *= 0.025 / blotch.std()
+    dirty = (flat + blotch)[..., None].repeat(3, axis=-1)
+    out = flatten_texture(dirty, 4.0, radius=12)[..., 0]
+    region = (slice(20, 90), slice(20, 140))
+    assert np.std(out[region] - flat[region]) < 0.6 * np.std(blotch[region])
+    edge_before = flat[50, 170] - flat[50, 150]
+    assert out[50, 175] - out[50, 145] > 0.9 * edge_before
+    assert out[101, 60] < 0.15  # outline survives
+    assert flatten_texture(dirty, 0) is dirty
+
+
 def test_grayscale_and_odd_sizes():
     img = scene(201, 333, seed=3).mean(axis=-1)
     dirty = add_artifacts(img[..., None])[..., 0]

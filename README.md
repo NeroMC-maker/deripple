@@ -25,6 +25,8 @@ En el espectro de Fourier una imagen normal es suave, mientras que una trama rep
 3. Distingue esos picos de las líneas que dejan los bordes rectos reales (marcos, edificios, texto). En los ejes del espectro confirma cada pico partiendo la imagen en mosaicos: una trama aparece en todos los mosaicos, un borde solo en unos pocos.
 4. Baja la amplitud de esos picos hasta el nivel de su entorno, sin dejarlos en cero (así no aparecen halos).
 
+Para las **manchas y remolinos que no se repiten** (la textura de "rulos" que aparece sobre colores planos, muy visible en dibujos y anime) hay un segundo filtro, `--flatten`. Usa un filtro guiado ([He et al., 2010](https://doi.org/10.1007/978-3-642-15549-9_1)) que aplana las variaciones suaves y deja intactas las líneas, los bordes de sombra y los degradados limpios.
+
 Opcionalmente, después: reducción de ruido, corrección del tono de color comparando con la imagen original, y un enfoque suave.
 
 ![Espectro con los picos detectados](docs/espectro.png)
@@ -61,6 +63,12 @@ Ver qué patrones tiene una imagen, sin tocarla, y guardar el espectro:
 deripple analyze foto.png --spectrum espectro.png
 ```
 
+Para dibujos y anime con manchas o remolinos sobre colores planos:
+
+```bash
+deripple clean ilustracion.png --preset anime
+```
+
 Si la imagen se fue poniendo verde o amarilla con las ediciones, pásale la primera versión como referencia de color:
 
 ```bash
@@ -71,11 +79,12 @@ deripple clean edicion_10.png --reference original.png
 
 | Opción | Qué hace | Por defecto |
 |---|---|---|
-| `-p, --preset` | `light`, `normal` o `strong` | `normal` |
+| `-p, --preset` | `light`, `normal`, `anime` o `strong` | `normal` |
 | `--threshold` | sensibilidad; más bajo detecta más (y arriesga más) | 2.0 |
 | `--strength` | cuánto bajar cada pico; 1 = hasta el fondo | 1.0 |
 | `--passes` | veces que se repite el filtro | 1 |
 | `--max-period` | ignora patrones más grandes que esto (px) | 40 |
+| `--flatten` | aplana manchas y remolinos que no se repiten, 0 a 10 (`anime` usa 6) | 0 |
 | `--denoise` | reducción de ruido, 0 a 10 | 0 |
 | `--sharpen` | enfoque final, 0 a 1 | 0 |
 | `--reference` | imagen original para corregir el color | — |
@@ -99,8 +108,8 @@ save("foto_limpia.png", clean(img.rgb), img)
 ## Límites conocidos
 
 - **Texturas reales repetidas** (telas finas, rejas, ladrillos, pantallas) también son periódicas y pueden suavizarse. Si pasa, usa `--preset light` o mira primero con `analyze`.
-- **Los "rulos" que no se repiten** (remolinos sueltos, bordes ondulados) no son periódicos, así que el filtro principal no los ve. `--denoise` ayuda algo; es la mejora más buscada (ver abajo).
-- Probado hasta ahora con imágenes sintéticas. Necesitamos ejemplos reales: ver [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Los "rulos" que no se repiten** no son periódicos, así que el filtro principal no los ve. `--flatten` los reduce en dibujos y anime, pero en fotos también borraría textura real (piel, tela, pasto). Por encima de 8 empieza a suavizar líneas finas. Los bordes ondulados todavía no tienen solución.
+- Probado con imágenes sintéticas y con pocas imágenes reales. Necesitamos más ejemplos: ver [CONTRIBUTING.md](CONTRIBUTING.md).
 - Una imagen 4K tarda unos 10 segundos.
 
 ## Qué no hace
@@ -111,7 +120,8 @@ save("foto_limpia.png", clean(img.rgb), img)
 
 Todo aporte es bienvenido: ejemplos reales de imágenes degradadas, métodos nuevos, mejoras de velocidad, traducciones. Lee [CONTRIBUTING.md](CONTRIBUTING.md). Ideas abiertas:
 
-- Quitar los remolinos y bordes ondulados no periódicos.
+- Mejorar `--flatten`: que detecte solo las zonas con manchas en vez de filtrar toda la imagen, y que funcione en fotos.
+- Corregir los bordes ondulados.
 - Patrones que solo cubren una parte de la imagen (filtrado por zonas).
 - Un set de imágenes reales con su versión original para medir mejoras.
 - Acelerar con `scipy.fft` o GPU.
@@ -127,7 +137,7 @@ Todo aporte es bienvenido: ejemplos reales de imágenes degradadas, métodos nue
 
 **deripple removes the grids, ripples and moiré that AI image models leave behind, especially after an image is edited many times in a row.**
 
-Latent-diffusion decoders upsample in 2x steps and leave periodic patterns (often 4, 8 or 16 px) that show up as isolated peaks in the Fourier spectrum; every re-edit runs the picture through the decoder again and the pattern builds up. deripple finds those peaks, tells them apart from the spectral lines of real straight edges (using a tile-median spectrum on the axes), and lowers them to the local background level. Optional steps: denoising, colour-drift correction against the original picture, and light sharpening.
+Latent-diffusion decoders upsample in 2x steps and leave periodic patterns (often 4, 8 or 16 px) that show up as isolated peaks in the Fourier spectrum; every re-edit runs the picture through the decoder again and the pattern builds up. deripple finds those peaks, tells them apart from the spectral lines of real straight edges (using a tile-median spectrum on the axes), and lowers them to the local background level. A second filter, `--flatten` (or `--preset anime`), uses an edge-preserving guided filter to flatten the non-repeating blotches and swirls that show up on flat colours in illustrations. Optional steps: denoising, colour-drift correction against the original picture, and light sharpening.
 
 ```bash
 pip install -e .
