@@ -33,7 +33,7 @@ Opcionalmente, después: reducción de ruido, corrección del tono de color comp
 
 ## Instalación
 
-Necesitas Python 3.9 o más nuevo.
+Necesitas Python 3.10 o más nuevo.
 
 ```bash
 git clone https://github.com/NeroMC-maker/deripple.git

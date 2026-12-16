@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Remove grids, ripples and moire left by AI image generation and repeated AI edits"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.23",
     "opencv-python-headless>=4.7",
