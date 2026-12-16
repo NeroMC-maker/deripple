@@ -1,6 +1,6 @@
 """deripple: remove grids, ripples and moire left by AI image generation and editing."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from .periodic import PeriodicParams, analyze, remove_periodic  # noqa: E402
 from .pipeline import PRESETS, Settings, clean  # noqa: E402

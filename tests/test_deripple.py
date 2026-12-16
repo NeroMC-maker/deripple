@@ -143,28 +143,36 @@ def _band(img, a=0.7, b=2.8):
     return cv2.GaussianBlur(g, (0, 0), a) - cv2.GaussianBlur(g, (0, 0), b)
 
 
-def test_deridge_removes_worms_and_keeps_hair():
-    from deripple.filters import deridge
+def test_deworm_replaces_worms_and_keeps_hair():
+    from deripple.filters import deworm
     from deripple.synthetic import add_worms, skin_and_hair
 
     clean_img, hair = skin_and_hair(seed=3)
     dirty = add_worms(clean_img, 1.0, seed=4)
-    out = deridge(dirty, 3.0)
-    skin = ~hair
-    skin[:, int(skin.shape[1] * 0.55):] = False
-    worms_before = np.abs(_band(dirty) - _band(clean_img))[skin].mean()
-    worms_after = np.abs(_band(out) - _band(clean_img))[skin].mean()
-    # modest on purpose: measured about 0.75-0.8; the real photo looks better than the number
-    assert worms_after < 0.88 * worms_before
-    # hair strands keep their fine detail
-    hair_detail = np.abs(_band(clean_img))[hair].mean()
-    hair_loss = np.abs(_band(out) - _band(dirty))[hair].mean()
-    assert hair_loss < 0.25 * hair_detail
+    worms = _band(dirty) - _band(clean_img)
+    out = deworm(dirty, 1.0)
+    skin = np.zeros_like(hair)
+    skin[10:-10, 10 : int(hair.shape[1] * 0.5)] = True
+
+    def worms_left(img):  # share of the worm pattern still present (1 = all of it)
+        d = (_band(img) - _band(clean_img))[skin]
+        return float((d * worms[skin]).sum() / (worms[skin] ** 2).sum())
+
+    assert worms_left(out) < 0.5  # measured 0.37
+    # the grain put back keeps skin from looking like plastic
+    assert _band(out)[skin].std() > 1.1 * _band(deworm(dirty, 1.0, grain=0.0))[skin].std()
+    # hair strands stay (away from the faint strand ends)
+    strands = hair & (np.abs(_band(clean_img)) > 0.02)
+    assert np.corrcoef(_band(out)[strands], _band(dirty)[strands])[0, 1] > 0.9  # measured 0.93
 
 
-def test_deridge_leaves_clean_photo_alone():
-    from deripple.filters import deridge
-    from deripple.synthetic import skin_and_hair
+def test_deworm_is_repeatable_and_handles_gray_and_flat():
+    from deripple.filters import deworm
+    from deripple.synthetic import add_worms, skin_and_hair
 
-    clean_img, _ = skin_and_hair(seed=5)
-    assert psnr(clean_img, deridge(clean_img, 3.0)) > 45
+    img = add_worms(skin_and_hair(160, 161, seed=2)[0], 1.0)
+    assert np.array_equal(deworm(img, 1.0), deworm(img, 1.0))
+    assert deworm(img[..., 0], 1.0).shape == img.shape[:2]
+    assert np.array_equal(deworm(img, 0.0), img)
+    flat = np.full((64, 64, 3), 0.5, np.float32)
+    assert np.allclose(deworm(flat, 1.0), flat, atol=1e-4)

@@ -88,7 +88,8 @@ deripple clean edicion_10.png --reference original.png
 | `--passes` | veces que se repite el filtro | 1 |
 | `--max-period` | ignora patrones más grandes que esto (px) | 40 |
 | `--demottle` | quita la textura moteada, 3 (suave) a 7 (fuerte); `anime` usa 5 | 0 |
-| `--deridge` | fotos: quita las crestas finas tipo gusano de la piel, 1 a 4; `photo` usa 3 | 0 |
+| `--deworm` | fotos: cambia las líneas tipo gusano de la piel por grano normal, 0.7 a 1.5; `photo` usa 1 | 0 |
+| `--grain` | grano que deja `--deworm`: 1 = igual que la textura quitada, 0 = piel lisa | 1 |
 | `--flatten` | alternativa anterior con filtro guiado; borra líneas finas | 0 |
 | `--denoise` | reducción de ruido, 0 a 10 | 0 |
 | `--sharpen` | enfoque final, 0 a 1 | 0 |
@@ -113,7 +114,7 @@ save("foto_limpia.png", clean(img.rgb), img)
 ## Límites conocidos
 
 - **Texturas reales repetidas** (telas finas, rejas, ladrillos, pantallas) también son periódicas y pueden suavizarse. Si pasa, usa `--preset light` o mira primero con `analyze`.
-- **`--demottle` está pensado para dibujos, anime e ilustración.** En fotos usa `--preset photo` (`--deridge`): quita los gusanos más marcados de la piel sin tocar el pelo, pero los más tenues quedan. Con fuerza alta, los resplandores y degradados muy suaves pueden quedar escalonados. Los bordes ondulados todavía no tienen solución.
+- **`--demottle` está pensado para dibujos, anime e ilustración.** En fotos usa `--preset photo` (`--deworm`): quita los gusanos de la piel y respeta pelo, ojos y bordes, pero el grano que deja es sintético y puede borrar poros, pecas y lunares muy tenues. No lo uses en una foto que ya está limpia. Con fuerza alta, los resplandores y degradados muy suaves pueden quedar escalonados. Los bordes ondulados todavía no tienen solución.
 - Probado con imágenes sintéticas y con pocas imágenes reales. Necesitamos más ejemplos: ver [CONTRIBUTING.md](CONTRIBUTING.md).
 - Una imagen 4K tarda unos 10 segundos.
 
@@ -142,7 +143,7 @@ Todo aporte es bienvenido: ejemplos reales de imágenes degradadas, métodos nue
 
 **deripple removes the grids, ripples and moiré that AI image models leave behind, especially after an image is edited many times in a row.**
 
-Latent-diffusion decoders upsample in 2x steps and leave periodic patterns (often 4, 8 or 16 px) that show up as isolated peaks in the Fourier spectrum; every re-edit runs the picture through the decoder again and the pattern builds up. deripple finds those peaks, tells them apart from the spectral lines of real straight edges (using a tile-median spectrum on the axes), and lowers them to the local background level. A second filter, `--demottle` (or `--preset anime`), measures the texture level of the picture and runs a bilateral filter calibrated to it: weak blotches are averaged away, strong outlines and strokes stay sharp, and clean pictures are left alone. For photos, `--deridge` (or `--preset photo`) finds thin worm-like ridges on skin with a Hessian detector, skips strong edges and areas with real fine detail such as hair, and refills them from their neighbours. Design and measurements: [docs/DISENO.md](docs/DISENO.md). Optional steps: denoising, colour-drift correction against the original picture, and light sharpening.
+Latent-diffusion decoders upsample in 2x steps and leave periodic patterns (often 4, 8 or 16 px) that show up as isolated peaks in the Fourier spectrum; every re-edit runs the picture through the decoder again and the pattern builds up. deripple finds those peaks, tells them apart from the spectral lines of real straight edges (using a tile-median spectrum on the axes), and lowers them to the local background level. A second filter, `--demottle` (or `--preset anime`), measures the texture level of the picture and runs a bilateral filter calibrated to it: weak blotches are averaged away, strong outlines and strokes stay sharp, and clean pictures are left alone. For photos, `--deworm` (or `--preset photo`) handles the curvy worm-like lines on skin: over an edit chain the fine grain barely gets stronger, it gets organised into lines, so the filter swaps the fine layer of low-contrast areas for random grain of the same local strength and leaves hair, eyes and edges alone. Design and measurements: [docs/DISENO.md](docs/DISENO.md). Optional steps: denoising, colour-drift correction against the original picture, and light sharpening.
 
 ```bash
 pip install -e .

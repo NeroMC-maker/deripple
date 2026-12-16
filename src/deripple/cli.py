@@ -29,7 +29,7 @@ def _inputs(paths: list[str]) -> list[Path]:
 
 def _settings(args: argparse.Namespace) -> Settings:
     preset = dict(PRESETS[args.preset])
-    for key in ("threshold", "strength", "passes", "demottle", "deridge", "flatten", "denoise", "sharpen"):
+    for key in ("threshold", "strength", "passes", "demottle", "deworm", "flatten", "denoise", "sharpen"):
         if getattr(args, key) is not None:
             preset[key] = getattr(args, key)
     reference = None
@@ -45,7 +45,8 @@ def _settings(args: argparse.Namespace) -> Settings:
         ),
         passes=preset["passes"],
         demottle=preset["demottle"],
-        deridge=preset["deridge"],
+        deworm=preset["deworm"],
+        grain=args.grain,
         flatten=preset["flatten"],
         denoise=preset["denoise"],
         sharpen=preset["sharpen"],
@@ -136,9 +137,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="quita la textura moteada/granulosa que no se repite, 3 (suave) a 7 (fuerte)",
     )
     c.add_argument(
-        "--deridge",
+        "--deworm",
         type=float,
-        help="quita las crestas finas tipo gusano en piel (fotos), 1 (suave) a 4 (fuerte)",
+        help="fotos: cambia las lineas tipo gusano de la piel por grano normal, 0.7 (suave) a 1.5 (fuerte)",
+    )
+    c.add_argument(
+        "--grain",
+        type=float,
+        default=1.0,
+        help="grano que deja --deworm: 1 = igual que la textura quitada, 0 = piel lisa",
     )
     c.add_argument(
         "--flatten",

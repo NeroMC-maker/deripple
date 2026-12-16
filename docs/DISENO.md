@@ -47,27 +47,49 @@ En una imagen real de anime con textura en piel y armadura, `--demottle 5` limpi
 - **Bandas por escala + coherencia del tensor de estructura.** La idea era separar textura (sin dirección) de líneas (con dirección). No discriminó bien: las crestas de la textura tipo telaraña tienen una coherencia parecida a la de los trazos reales (percentil 90 de 0,6 a 0,8 frente a 0,7 a 0,8 en líneas). Limpia poco las zonas lisas. La diferencia útil resultó ser la **amplitud**, no la dirección.
 - **Híbrido** (filtro guiado lejos de los bordes, bandas cerca). Mejor que cada uno por separado, pero claramente peor que el bilateral calibrado.
 
-## 5. Fotos: las crestas tipo gusano (`--deridge`)
+## 5. Fotos: las líneas tipo gusano (`--deworm`)
 
-Una cadena real de 6 ediciones de una foto de una persona en ChatGPT mostró algo distinto a lo de las ilustraciones: sobre la piel aparecen **crestas finas y curvas, como gusanitos**, que se multiplican con cada edición. La energía de esa textura en la frente sube en todas las versiones (1,88 → 1,91 → 2,02 → 2,21 → 2,27 → 2,43, banda de 1,5 a 5 px). La foto original, antes de pasar por la IA, no la tiene.
+Se analizó una cadena real: una foto de una persona y 6 ediciones seguidas en ChatGPT, alineadas entre sí. Es una sola cadena, así que las cifras son orientativas.
 
-`--demottle` no sirve aquí: en una foto, la tolerancia de color que borra los gusanos también aplana la piel en parches lisos. Por eso hay un filtro aparte:
+**Qué cambia entre ediciones**
 
-1. **Detectar crestas y puntos finos** con la matriz Hessiana a dos escalas (0,8 y 1,4 px), quedándose con lo que está claramente por encima del nivel típico de la imagen.
-2. **No tocar bordes fuertes** (gafas, contornos) ni **zonas con detalle fino real** (pelo, tela, estrellas). Estas se reconocen porque su energía de detalle a 1-2 px pesa mucho frente a la de 2-8 px. En la foto de prueba, la piel da una proporción de 2,1 a 2,6 y el pelo de 1,2 a 1,3.
-3. **Rellenar** los píxeles marcados con el promedio de sus vecinos no marcados. Se hace 2 veces.
+| Medida | Resultado |
+|---|---|
+| Fuerza de la textura fina (0,7 a 3,4 px) en piel | casi no cambia: entre x0,8 y x1,3 de la edición 1 a la 6, según la zona |
+| Forma | en la edición 1 es grano sin dirección; hacia la 3 se une en líneas curvas y en la 6 forma una red |
+| Parecido entre una edición y la siguiente | correlación de 0,65 a 0,98: cada edición redibuja la textura anterior en vez de empezar de cero |
+| Cuadrícula fija | periodos de 2 y 2,8 px ya desde la edición 1; no crece. La trata el filtro periódico |
+| Color de la piel | se enrojece: rojo/verde en la mejilla 1,42 (foto), 1,55 (ed. 1), 1,72 (ed. 6) |
 
-Resultado: los gusanos más marcados desaparecen de la frente, la nariz, las mejillas y los brazos. Pelo, pestañas, el arete, las gafas y las estrellas del fondo quedan iguales. Tarda menos de 1 s en 1,6 MP. Es una mejora parcial: los gusanos más tenues siguen ahí. En el banco sintético (`synthetic.skin_and_hair` + `add_worms`) quita alrededor del 25 % del error de los gusanos en la piel, sin tocar el pelo; a la vista la mejora es mayor porque quita justamente los más visibles.
+Es decir, el problema no es que haya más textura, sino que **el grano se ordena en líneas**. Bajar la intensidad no basta, y buscar líneas una a una deja las tenues.
 
-Descartado para fotos: separar por dirección (coherencia del tensor de estructura); el pelo y los gusanos dan valores parecidos. Y el filtro NL-means: borra los gusanos, pero deja la piel de plástico.
+**Algoritmo**
 
-Siguiente paso natural: con cadenas como esta (versión 1 → versión N) se puede entrenar una red pequeña que aprenda a quitar exactamente esta degradación.
+1. **Separar piel y detalle real por contraste relativo** (detalle / brillo local). En la foto de prueba la textura de la piel está en 1-2,5 %, y el pelo, la ceja y el marco de las gafas en 10-30 %. En zonas más oscuras que su entorno (cejas, barba) el umbral baja.
+2. **Quitar la capa fina** donde no hay detalle real, con un filtro bilateral guiado por una versión suavizada de la imagen, para no mezclar colores a través de los bordes.
+3. **Devolver grano** al azar con la misma fuerza local y los mismos tamaños (4 bandas). El grano al azar no forma líneas. Sin este paso la piel queda de plástico.
+
+**Resultado en la foto** (parte del dibujo de la edición 6 que queda en la piel; la edición 1 sirve de referencia de lo que es parecido natural):
+
+| Zona | Edición 1 | `--deridge` (0.4.0) | `--deworm 1` |
+|---|---|---|---|
+| Frente | 0,25 | 0,67 | 0,42 |
+| Cejas y entrecejo | 0,32 | 0,65 | 0,51 |
+| Dentro de los lentes | 0,31 | 0,70 | 0,63 |
+| Mejillas | 0,33 | 0,79 | 0,46 |
+| Brazo | 0,26 | 0,87 | 0,34 |
+
+Parte de lo que queda es sombreado real, no gusanos. En el banco sintético (`skin_and_hair` + `add_worms`) queda un 37 % del dibujo.
+
+**Límites.** El grano es sintético: no recupera los poros originales, y puede borrar pecas o lunares muy tenues. Los pelos que la IA dibujó en el borde de las cejas se conservan, porque tienen contraste de pelo real. Tarda unos 7 s en 1,6 MP.
+
+**Descartado.** `--deridge` (versión 0.4.0) detectaba crestas con la matriz Hessiana y las rellenaba: dejaba las tenues y borraba el pliegue del párpado y pelos de la ceja. NL-means: quita los gusanos, pero deja la piel de plástico. Separar por dirección: el pelo y los gusanos dan valores parecidos.
 
 ## 6. Cómo seguir (abierto a colaboración)
 
 1. **Evitar escalones en degradados suaves.** Por ejemplo, detectar zonas de degradado suave y usar ahí menos fuerza, o un filtro bilateral "con pendiente" que conserve rampas.
 2. **Nivel por zonas.** Medir el nivel de textura por regiones, para imágenes donde la textura solo aparece en partes.
-3. **Fotos.** `--deridge` quita los gusanos más marcados; faltan los tenues y la mancha de fondo. Probablemente haga falta un modelo aprendido.
+3. **Fotos.** Probar `--deworm` con más cadenas, tonos de piel, resoluciones y modelos: los umbrales salen de una sola foto.
 4. **Red pequeña entrenada con cadenas de edición.** Pares (versión 1, versión N) de la misma imagen. El objetivo es volver a la calidad de la primera generación, que también es una imagen de IA con sus marcas: el modelo aprende a quitar la degradación acumulada, no la procedencia.
 5. **Velocidad.** 3 pasadas de bilateral tardan ~6 s en 1,6 MP en CPU; en 4K, más de 20 s.
 6. **Imágenes reales de prueba.** Ver CONTRIBUTING.md: cadenas de edición con la versión 1 guardada son lo más valioso.

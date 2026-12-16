@@ -105,69 +105,84 @@ def _blur(x: np.ndarray, sigma: float) -> np.ndarray:
     return cv2.GaussianBlur(x, (0, 0), sigma)
 
 
-def _ridge_mask(luma: np.ndarray, k: float, protect: np.ndarray) -> np.ndarray:
-    """Thin ridges and blobs (Hessian) clearly above the picture's typical level."""
-    smooth = _blur(luma, 1.0)
-    grad = np.hypot(cv2.Sobel(smooth, cv2.CV_32F, 1, 0), cv2.Sobel(smooth, cv2.CV_32F, 0, 1))
-    edges = grad > 8.0 * max(float(np.median(grad)), 1e-6)
-    edges = cv2.dilate(edges.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-    mask = np.zeros(luma.shape, bool)
-    for s in (0.8, 1.4):
-        ys = _blur(luma, s)
-        dxx = cv2.Sobel(ys, cv2.CV_32F, 2, 0, ksize=3)
-        dyy = cv2.Sobel(ys, cv2.CV_32F, 0, 2, ksize=3)
-        dxy = cv2.Sobel(ys, cv2.CV_32F, 1, 1, ksize=3)
-        tr = dxx + dyy
-        disc = np.sqrt((dxx - dyy) ** 2 + 4.0 * dxy * dxy)
-        r = np.maximum(np.abs(tr + disc), np.abs(tr - disc)) * 0.5 * s * s
-        # typical level measured where the filter may act, not in hair/fabric
-        ref = r[~protect] if (~protect).sum() > 1000 else r
-        mask |= r > k * float(np.median(ref)) / 0.6745
-    return mask & ~edges & ~protect
+_DARK = 4.0 / 255.0  # keeps relative contrast sane in near-black areas
+_GRAIN_BANDS = ((0.0, 0.7), (0.7, 1.2), (1.2, 2.0), (2.0, 3.4))
 
 
-def _busy_mask(luma: np.ndarray, ratio: float) -> np.ndarray:
-    """Areas with real fine detail (hair, fabric, stars).
+def _band(x: np.ndarray, fine: float, coarse: float) -> np.ndarray:
+    return (_blur(x, fine) if fine > 0 else x) - _blur(x, coarse)
 
-    The edit texture lives at 2-8 px, real fine detail at 1-2 px: where the
-    fine band carries a large share of the energy, the area is left alone.
+
+def _detail_mask(luma: np.ndarray, amount: float) -> np.ndarray:
+    """1 where there is real detail (hair, eyes, edges), 0 on skin-like areas.
+
+    Uses detail relative to local brightness: the worm texture on skin is
+    about 1-2.5 %, hair, brows and frames are above 5-10 %.
     """
-    fine = _blur(luma, 0.8) - _blur(luma, 2.5)
-    mid = _blur(luma, 2.5) - _blur(luma, 8.0)
-    e_fine = np.sqrt(_blur(fine * fine, 6.0))
-    e_mid = np.sqrt(_blur(mid * mid, 6.0))
-    busy = e_mid < ratio * (e_fine + 1e-6)
-    return cv2.dilate(busy.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    d = _band(luma, 0.7, 3.4)
+    contrast = np.sqrt(_blur(d * d, 1.6)) / (_blur(luma, 6.0) + _DARK)
+    lo, hi = 0.035 * amount, 0.08 * amount
+    keep = np.clip((contrast - lo) / (hi - lo), 0.0, 1.0)
+    # Brows, beard, lashes: clearly darker than their surroundings, so a
+    # fainter contrast is enough to call them real detail.
+    darker = np.clip((0.75 - _blur(luma, 3.0) / (_blur(luma, 25.0) + _DARK)) / 0.2, 0.0, 1.0)
+    keep = np.maximum(keep, darker * np.clip((contrast - 0.02) / 0.03, 0.0, 1.0))
+    return keep * keep * (3.0 - 2.0 * keep)
 
 
-def _fill(img: np.ndarray, mask: np.ndarray, sigma: float = 1.5) -> np.ndarray:
-    keep = (~mask).astype(np.float32)
-    den = _blur(keep, sigma) + 1e-6
-    if img.ndim == 3:
-        est = _blur(img * keep[..., None], sigma) / den[..., None]
-        return np.where(mask[..., None], est, img)
-    return np.where(mask, _blur(img * keep, sigma) / den, img)
+def _joint_bilateral(img: np.ndarray, guide: np.ndarray, range_sigma: float, sigma: float) -> np.ndarray:
+    """Bilateral average of img whose colour test uses a separate, smoother guide."""
+    r = int(2 * sigma)
+    h, w = guide.shape
+    pad = [r] * 4
+    p = cv2.copyMakeBorder(img, *pad, cv2.BORDER_REFLECT)
+    g = cv2.copyMakeBorder(guide, *pad, cv2.BORDER_REFLECT)
+    num = np.zeros_like(img)
+    den = np.zeros((h, w), np.float32)
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if dx * dx + dy * dy > r * r:
+                continue
+            window = (slice(r + dy, r + dy + h), slice(r + dx, r + dx + w))
+            weight = np.exp(-(((g[window] - guide) / range_sigma) ** 2) / 2)
+            weight *= np.float32(np.exp(-(dx * dx + dy * dy) / (2 * sigma * sigma)))
+            num += (weight[..., None] if img.ndim == 3 else weight) * p[window]
+            den += weight
+    return num / (den[..., None] if img.ndim == 3 else den)
 
 
-def deridge(image: np.ndarray, amount: float, iterations: int = 2, busy_ratio: float = 1.6) -> np.ndarray:
-    """Remove the thin worm-like ridges that repeated AI edits leave on skin.
+def deworm(image: np.ndarray, amount: float, grain: float = 1.0, seed: int = 0) -> np.ndarray:
+    """Remove the worm-like lines that repeated AI edits draw on skin in photos.
 
-    Finds thin ridges and small blobs (Hessian response well above the
-    picture's own median), skips strong edges and areas with real fine
-    detail (hair, fabric), and refills those pixels from their neighbours.
-    amount: 1 (gentle) to 4 (strong); 2 is a good start for photos.
+    Across an edit chain the texture hardly gets stronger: the same fine
+    grain gets organised into curvy lines. So the fine layer of skin-like
+    areas is taken out and replaced by random grain of the same local
+    strength and size, which has no lines. Real detail is left as is.
+
+    amount: 1 is the normal setting, higher treats stronger texture as worms.
+    grain: 1 matches the strength of the removed texture, 0 leaves skin smooth.
     """
     if amount <= 0:
         return image
     img = image.astype(np.float32)
-    if texture_level(img) < 0.5 / 255.0:
-        return image
-    k = 5.0 / amount
-    protect = _busy_mask(_luma(img), busy_ratio)
-    out = img
-    for _ in range(max(1, iterations)):
-        out = _fill(out, _ridge_mask(_luma(out), k, protect))
-    return np.clip(out, 0.0, 1.0)
+    luma = _luma(img)
+    keep = _detail_mask(luma, amount)
+    guide = np.log(_blur(luma, 1.2) + _DARK)
+    out = _joint_bilateral(img, guide, 0.07 * amount, 3.0)
+    if grain > 0:
+        rng = np.random.default_rng(seed)
+        skin = (keep < 0.05).astype(np.float32)
+        area = _blur(skin, 10.0) + 1e-3
+        relative = luma / (_blur(luma, 6.0) + _DARK)
+        noise = np.zeros_like(luma)
+        for fine, coarse in _GRAIN_BANDS:
+            n = _band(rng.standard_normal(luma.shape).astype(np.float32), fine, coarse)
+            level = _blur(np.abs(_band(relative, fine, coarse)) * skin, 10.0) / area / 0.8
+            noise += n / n.std() * level
+        noise = 1.0 + grain * noise
+        out = out * (noise[..., None] if img.ndim == 3 else noise)
+    k = keep[..., None] if img.ndim == 3 else keep
+    return np.clip(k * img + (1.0 - k) * out, 0.0, 1.0)
 
 
 def sharpen(image: np.ndarray, amount: float, radius: float = 1.0) -> np.ndarray:
